@@ -8,7 +8,7 @@ title: {zh: 行为声明登记表（eval#25 C-2 发布注记证据链）, en: Be
 audience: maintainer
 status: stable
 version: 1.0.0
-updated: 2026-11-29
+updated: 2026-11-30
 owner: @dahai80
 source_of_truth:
   - insight/claims-registry.md
@@ -33,3 +33,4 @@ recomputable (protocol + run id / command).
 | CL-007 | v0.19.2 | teams | role templates: teams.register accepts role_templates [{name, prompt_contract, output_artifact}]; members reference one via role_template and the contract + artifact path are injected into the member context brief; unknown refs and duplicate names get typed errors pre-kernel | PR #821; `TestRoleTemplates` in `tests/test_issue_707_teams_dispatcher.py` | CI green on release PR for v0.19.2 |
 | CL-008 | v0.19.4 | subagent | privacy local-only endpoint check: the local endpoint is decided by parsed host loopback-ness (localhost / 127.0.0.1 / ::1 all count), so host-spelling drift between stored model configs and the daemon default can no longer trigger silent model substitution or fail-closed dispatch on a fully local setup | PR #828; `tests/test_issue_827_privacy_loopback.py` | CI green on release PR for v0.19.4 |
 | CL-009 | v0.19.4 | teams | token accounting: kernel member runs charge the harness session with the studio report's tokens_used, so teams.run_member returns real tokens_spent (>0 for token-consuming runs) and session budget caps bind on kernel-run members; SubAgentReport carries prompt/completion breakdown | PR #829; `tests/test_issue_826_tokens_charge.py` | CI green on release PR for v0.19.4 |
+| CL-010 | v0.19.5 | compaction | operator-installable compaction prompt: FUSION_COMPACTION_SUMMARY_INSTRUCTIONS (env, same pattern as FUSION_LIFECYCLE_JSONL_DIR) installs an evolution-kept summary prompt through CompactionConfig.summary_instructions at Compactor construction; unset/empty = default config with zero behavior change | PR #832; `tests/test_issue_831_evolvable_summary_prompt.py` | CI green on release PR for v0.19.5 |
