@@ -125,6 +125,27 @@ def _worker_artifacts_enabled() -> bool:
     return os.environ.get("FUSION_WORKER_ARTIFACTS", "1") != "0"
 
 
+def _endpoint_is_loopback(base_url: str) -> bool:
+    # issue #827: decide "local endpoint" by parsed host, not string
+    # equality — localhost / 127.0.0.1 / ::1 spellings all denote the same
+    # loopback, and stored model configs carry either form.
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    try:
+        host = (urlsplit(str(base_url or "").strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host in ("localhost", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 @dataclass
 class SubAgentReport:
     name: str
@@ -132,6 +153,10 @@ class SubAgentReport:
     report: str
     turns: int = 0
     tokens_used: int = 0
+    # issue #826: usage breakdown surfaced alongside the aggregate so cost
+    # rows can attribute prompt vs completion spend.
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     error: str = ""
     team: str = ""
     duration_ms: int = 0
@@ -152,6 +177,8 @@ class SubAgentReport:
             "report": self.report,
             "turns": self.turns,
             "tokens_used": self.tokens_used,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
             "error": self.error,
             "team": self.team,
             "duration_ms": self.duration_ms,
@@ -169,6 +196,8 @@ class SubAgentReport:
             report=data.get("report", ""),
             turns=int(data.get("turns", 0)),
             tokens_used=int(data.get("tokens_used", 0)),
+            prompt_tokens=int(data.get("prompt_tokens", 0)),
+            completion_tokens=int(data.get("completion_tokens", 0)),
             error=data.get("error", ""),
             team=data.get("team", ""),
             duration_ms=int(data.get("duration_ms", 0)),
@@ -256,15 +285,14 @@ class SubAgentRunner:
 
     def _enforce_privacy(self, spec: SubAgentSpec, model: str) -> str:
         # Privacy routing (biz pipeline): privacy="local-only" pins model
-        # traffic to the local fusion-gateway/MLX endpoint. A resolved model
-        # on a non-local endpoint falls back to the gateway default (single
-        # local endpoint since #470); if even that is not local -> fail
-        # closed (dispatch error), never silently egress.
+        # traffic to a loopback endpoint. A resolved model on a non-local
+        # endpoint falls back to the gateway default (single local endpoint
+        # since #470); if even that is not local -> fail closed (dispatch
+        # error), never silently egress. Loopback is decided by parsed host
+        # (localhost / 127.0.0.1 / ::1 all count) so host-spelling drift in
+        # stored configs cannot defeat the check (issue #827).
         if (spec.privacy or "") != PRIVACY_LOCAL_ONLY:
             return model
-        from server.fusion_mlx_client import default_base_url
-
-        local = default_base_url().rstrip("/")
         gw = getattr(self.parent_runtime, "llm_gateway", None)
         cfg = None
         if gw is not None:
@@ -280,7 +308,7 @@ class SubAgentRunner:
         if not base:
             dc = getattr(gw, "_default_client", None) if gw is not None else None
             base = str(getattr(dc, "base_url", "") or "")
-        if base.rstrip("/") == local:
+        if _endpoint_is_loopback(base):
             return model
         logger.warning(
             "privacy local-only: model=%s base=%s is not the local endpoint, falling back",
@@ -293,7 +321,7 @@ class SubAgentRunner:
             )
             dc = getattr(gw, "_default_client", None)
             fbase = str(getattr(dc, "base_url", "") or "") if dc is not None else ""
-            if fallback and fbase.rstrip("/") == local:
+            if fallback and _endpoint_is_loopback(fbase):
                 logger.info(
                     "privacy local-only: pinned subagent %s to local default %s",
                     spec.name,
@@ -763,7 +791,8 @@ class SubAgentRunner:
             for m in sub_ctx.messages[seeded_count:]
             if isinstance(m, dict) and m.get("role") == "assistant"
         )
-        tokens_used = sub_ctx.token_usage().get("total", 0)
+        usage = sub_ctx.token_usage()
+        tokens_used = int(usage.get("total", 0))
         report_text = self._extract_report_text(sub_ctx, seeded_count)
         error_text = sub_ctx.error
         ok = not error_text
@@ -833,6 +862,8 @@ class SubAgentRunner:
             report=report_text,
             turns=turns,
             tokens_used=tokens_used,
+            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            completion_tokens=int(usage.get("completion_tokens", 0)),
             error=error_text,
             team=spec.team,
             partial=partial,
