@@ -251,6 +251,9 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         # #478 + #775: compactor carries the lifecycle bus so kernel-side
         # events (compaction_validated, #131) reach observers; set_compactor
         # routes compaction summarize calls through the gateway LLM.
+        # Issue #831: the evolution-kept summary prompt arrives via
+        # build_compaction_config() in kernel_wiring (single config source);
+        # wire_kernel_surfaces swaps it in after construction.
         self.compactor = Compactor(
             memory_engine=self.memory_engine,
             llm_gateway=self.llm_gateway,
