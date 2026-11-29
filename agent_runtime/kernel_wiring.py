@@ -73,6 +73,15 @@ def build_compaction_config() -> CompactionConfig | None:
     # is observational and on by default (FUSION_COMPACTION_VALIDATOR=0
     # disables). Config is built when any knob is active; None = the
     # runtime keeps its default kernel config untouched.
+    # Issue #831: FUSION_COMPACTION_SUMMARY_INSTRUCTIONS installs an
+    # evolution-kept compaction prompt (harness 0.34
+    # CompactionConfig.summary_instructions, harness issues #190/#191).
+    # Unset or empty = unset knob. The kept prompt is installed explicitly
+    # by the operator — EvolutionRecord never carries prompt text (privacy
+    # rule), so there is no auto-load from evolution memory.
+    summary_instructions = (
+        os.environ.get("FUSION_COMPACTION_SUMMARY_INSTRUCTIONS", "").strip() or None
+    )
     token_counter = None
     if _flag("FUSION_TOKEN_COUNTER", "0"):
         token_counter = CJKAwareHeuristicTokenCounter()
@@ -99,19 +108,26 @@ def build_compaction_config() -> CompactionConfig | None:
         validator = build_compaction_validator()
         logger.info("post-compaction validator wired (observational)")
 
-    if token_counter is None and trigger_ratio is None and validator is None:
+    if (
+        token_counter is None
+        and trigger_ratio is None
+        and validator is None
+        and summary_instructions is None
+    ):
         logger.info("kernel compaction config: no knobs active")
         return None
     cfg = CompactionConfig(
         token_counter=token_counter,
         trigger_ratio=trigger_ratio,
         validator=validator,
+        summary_instructions=summary_instructions,
     )
     logger.info(
-        "kernel compaction config built: trigger_ratio=%s validator=%s counter=%s",
+        "kernel compaction config built: trigger_ratio=%s validator=%s counter=%s summary_instructions=%s",
         trigger_ratio,
         validator is not None,
         token_counter is not None,
+        bool(summary_instructions),
     )
     return cfg
 
