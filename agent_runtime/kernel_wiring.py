@@ -358,11 +358,25 @@ def make_studio_agent_fn(runtime):
         text = str(getattr(report, "report", "") or "")
         if not getattr(report, "ok", True) and getattr(report, "error", None):
             text = text or f"subagent failed: {report.error}"
+        # issue #826: charge the harness session so SubagentResult.tokens_spent
+        # (and every budget cap keyed on it) reflects real token spend. The
+        # studio SubAgentReport tracked the count, but the bridge dropped it.
+        charged = getattr(report, "tokens_used", 0) or 0
+        if charged > 0 and session is not None:
+            state = session.record_turn(int(charged))
+            if state != "ok":
+                logger.warning(
+                    "kernel agent_fn token charge state=%s name=%s tokens=%d",
+                    state,
+                    spec.name,
+                    int(charged),
+                )
         logger.info(
-            "kernel agent_fn subagent done name=%s ok=%s turns=%s",
+            "kernel agent_fn subagent done name=%s ok=%s turns=%s tokens=%s",
             spec.name,
             getattr(report, "ok", None),
             getattr(report, "turns", None),
+            charged,
         )
         return text
 
