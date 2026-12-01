@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.7 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.8 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/c0/2f/24e4fe429cbe379381d9c023bb9b2bc2b477972d17317f0212a1802e7614/fusion_agent_studio-0.19.7.tar.gz"
-  sha256 "9c27659fcda215667424cd761a46e40ca0b7bfd8d3fea54bd1062266f6b5d420"
+  url "https://files.pythonhosted.org/packages/da/8c/8c774bc49ce63866ab222323a9fbf7cf4d3f683e1731bf2784897d8b6de3/fusion_agent_studio-0.19.8.tar.gz"
+  sha256 "1fc8ef5c7cc635046a627afeed6bf72ef034646facc373cbcc264b32804abcf0"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -69,8 +69,8 @@ class FusionAgentStudio < Formula
     sha256 "931cf780c123d49442091504b83f8a14de1d0867478513957e073334f5dda115"
   end
   resource "fusion-harness" do
-    url "https://files.pythonhosted.org/packages/16/76/dfc4250b79b64b30377a4b3a325936e589f8d9e9cf4c34560d5dd1fe015c/fusion_harness-0.35.0-py3-none-any.whl"
-    sha256 "2a47ded3c138bc01e3769f9939110900372f67da1a62e9b519e6929eed0ea8e3"
+    url "https://files.pythonhosted.org/packages/26/c2/4b5add80da35d152768977c429869463deef8baa502f7086cec15769a061/fusion_harness-0.35.1-py3-none-any.whl"
+    sha256 "a8bc1db73c0e62269d4c0b05f539a8024e521c53b57cc903f5bc61ded737634b"
   end
   resource "h11" do
     url "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl"
@@ -93,8 +93,8 @@ class FusionAgentStudio < Formula
     sha256 "08ea94663d9e7c25d14d78222f7aee906c472d4837766bec62477c38f6e419dc"
   end
   resource "opentelemetry-api" do
-    url "https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl"
-    sha256 "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34"
+    url "https://files.pythonhosted.org/packages/47/20/9cae605f31522831fdda12161c543b011295177d5179dcf48b3f3d89913c/opentelemetry_api-1.45.3-py3-none-any.whl"
+    sha256 "7b9fcabfdfda5167446caa86641f085915fc1eb7ea9cbd23038c861f6a3c02bf"
   end
   resource "propcache" do
     url "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl"
