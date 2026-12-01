@@ -172,9 +172,8 @@ def run_round(
         return incumbent, {"verdict": "skip", "reason": "empty or identical to incumbent"}
 
     cand_means = mean_scores(cand_prompt)
-    # fusion-harness 0.34.0 on PyPI predates the stat/trim_frac kwargs
-    # (harness #193, merged on main but unreleased): pass them through only
-    # when the installed gate supports them; on the older gate the mean
+    # fusion-harness >= 0.35 carries the stat/trim_frac kwargs; pass them
+    # through when the installed gate supports them, else the mean
     # statistic is implicit and a non-default request is downgraded loudly.
     gate_kwargs: Dict[str, Any] = {"alpha": alpha, "seed": seed}
     if "stat" in inspect.signature(compare_paired).parameters:
