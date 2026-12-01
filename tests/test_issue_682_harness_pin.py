@@ -40,8 +40,10 @@ loop (harness #178-#184) and CompactionConfig.summary_instructions
 (harness #190/#191) — wired through kernel_wiring.build_compaction_config
 (#831). 0.35.0 ships the summary source guard (SJC, harness #194) and the
 summary refusal/failure classifier with reworded retry — the studio
-Compactor inherits both via the _fh_compactor base. Range after this bump:
->=0.35.0,<0.36.
+Compactor inherits both via the _fh_compactor base. 0.36.0-0.38.x are
+purely additive (report_gate, horizon — harness #205/#207), consumed
+opt-in; the upper bound admits them so pip check stays clean on current
+kernel releases (issue #842). Range after this bump: >=0.35.0,<0.39.
 """
 
 from __future__ import annotations
@@ -64,6 +66,9 @@ def _harness_pin() -> str:
 def test_pin_admits_installed_kernel_surface():
     spec = SpecifierSet(_harness_pin())
     assert Version("0.35.0") in spec
+    # 0.36-0.38 additive releases must stay admitted (#842)
+    assert Version("0.36.0") in spec
+    assert Version("0.38.0") in spec
 
 
 def test_pin_still_bounds_minor_and_major():
@@ -85,4 +90,5 @@ def test_pin_still_bounds_minor_and_major():
     assert Version("0.32.0") not in spec
     assert Version("0.33.0") not in spec
     assert Version("0.34.0") not in spec
+    assert Version("0.39.0") not in spec
     assert Version("0.6.9") not in spec
