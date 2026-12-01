@@ -7,7 +7,7 @@ doc_type: guide
 title: Homebrew packaging
 audience: maintainers
 status: stable
-version: 0.19.6
+version: 0.19.7
 updated: 2026-11-21
 owner: "@dahai"
 source_of_truth:
