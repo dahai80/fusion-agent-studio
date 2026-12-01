@@ -39,7 +39,12 @@ class TestIssue478GatewayWiring:
 
         async def fake_chat(**kwargs):
             calls.append(kwargs)
-            return SimpleNamespace(content="bullet summary of prior context")
+            # harness 0.35 _source_guard drops summary lines whose tokens
+            # lack support (>=0.5) against the compacted history — quote
+            # tokens from _big_messages() so the summary survives the guard.
+            return SimpleNamespace(
+                content="bullet summary: question 0 answer 0 question 1 answer 1"
+            )
 
         monkeypatch.setattr(gw, "chat", fake_chat)
         # Shrink the window so the fixture corpus trips the warning threshold

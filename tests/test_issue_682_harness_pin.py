@@ -38,7 +38,10 @@ are excluded; 0.28.x-0.31.x predate the privacy surface. 0.34.0 ships the
 evolution kernel — EvolutionMemory / paired selection / prompt-evolution
 loop (harness #178-#184) and CompactionConfig.summary_instructions
 (harness #190/#191) — wired through kernel_wiring.build_compaction_config
-(#831). Range after this bump: >=0.34.0,<0.35.
+(#831). 0.35.0 ships the summary source guard (SJC, harness #194) and the
+summary refusal/failure classifier with reworded retry — the studio
+Compactor inherits both via the _fh_compactor base. Range after this bump:
+>=0.35.0,<0.36.
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ def _harness_pin() -> str:
 
 def test_pin_admits_installed_kernel_surface():
     spec = SpecifierSet(_harness_pin())
-    assert Version("0.34.0") in spec
+    assert Version("0.35.0") in spec
 
 
 def test_pin_still_bounds_minor_and_major():
@@ -81,4 +84,5 @@ def test_pin_still_bounds_minor_and_major():
     assert Version("1.0.0") not in spec
     assert Version("0.32.0") not in spec
     assert Version("0.33.0") not in spec
+    assert Version("0.34.0") not in spec
     assert Version("0.6.9") not in spec

@@ -59,7 +59,13 @@ def _post_all(urls: list[str], team: str, key: str) -> None:
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     for url in urls:
         try:
-            resp = httpx.post(url, json=payload, headers=headers, timeout=DEFAULT_TIMEOUT_S)
+            # Peer daemons are loopback services (fusion-cowork on localhost):
+            # bypass proxy env / macOS system proxy, same trust_env=False
+            # pattern as api_cluster_ops — a system proxy (e.g. :7897) would
+            # otherwise intercept 127.0.0.1 and the notify silently dies.
+            resp = httpx.post(
+                url, json=payload, headers=headers, timeout=DEFAULT_TIMEOUT_S, trust_env=False
+            )
             logger.info("peer notify url=%s status=%s", url, resp.status_code)
         except Exception as e:
             # Deliberately quiet: down/unreachable peers are the normal case
