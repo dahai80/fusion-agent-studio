@@ -17,6 +17,7 @@ with zero model calls; the CLI entry point wires them to the MLX endpoint.
 """
 
 import argparse
+import inspect
 import json
 import logging
 import re
@@ -171,9 +172,24 @@ def run_round(
         return incumbent, {"verdict": "skip", "reason": "empty or identical to incumbent"}
 
     cand_means = mean_scores(cand_prompt)
-    verdict = compare_paired(
-        inc_means, cand_means, alpha=alpha, seed=seed, stat=stat, trim_frac=trim_frac
-    )
+    # fusion-harness 0.34.0 on PyPI predates the stat/trim_frac kwargs
+    # (harness #193, merged on main but unreleased): pass them through only
+    # when the installed gate supports them; on the older gate the mean
+    # statistic is implicit and a non-default request is downgraded loudly.
+    gate_kwargs: Dict[str, Any] = {"alpha": alpha, "seed": seed}
+    if "stat" in inspect.signature(compare_paired).parameters:
+        gate_kwargs["stat"] = stat
+        gate_kwargs["trim_frac"] = trim_frac
+    elif stat != "mean":
+        logger.warning(
+            "evolution driver: installed fusion-harness compare_paired lacks "
+            "stat/trim_frac support (needs a harness release with #193); "
+            "falling back to the gate's implicit mean statistic "
+            "(requested stat=%s trim_frac=%s)",
+            stat,
+            trim_frac,
+        )
+    verdict = compare_paired(inc_means, cand_means, **gate_kwargs)
     kept = verdict["verdict"] == "keep"
     new_incumbent = cand_prompt if kept else incumbent
 
