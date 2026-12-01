@@ -47,7 +47,13 @@ def socket_path():
 
 
 @pytest.fixture
-async def daemon(socket_path, tmp_path):
+async def daemon(socket_path, tmp_path, monkeypatch):
+    # The TaskExecutor worker races the RPC assertions: with the executor
+    # live, a submitted task can be picked up (and fail on the missing
+    # graph "g") between task.submit and task.health, flipping
+    # pending_tasks from 2 to 0. These tests assert queue accounting only —
+    # pin the daemon to CLI-only mode.
+    monkeypatch.setenv("FUSION_TASK_EXECUTOR_DISABLED", "1")
     d = DaemonServer(
         socket_path=socket_path,
         ws_port=0,

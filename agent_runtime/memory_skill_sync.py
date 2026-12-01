@@ -57,7 +57,13 @@ async def sync_memory_skills(
     if namespace_key:
         payload["namespace_key"] = namespace_key
     try:
-        async with httpx.AsyncClient(timeout=EXPORT_TIMEOUT_S, transport=transport) as client:
+        # fusion-memory is a loopback service (:11435): bypass proxy env /
+        # macOS system proxy (trust_env=False, same pattern as
+        # api_cluster_ops) — a system proxy would otherwise intercept
+        # 127.0.0.1 and turn "unreachable" into a bogus http 502.
+        async with httpx.AsyncClient(
+            timeout=EXPORT_TIMEOUT_S, transport=transport, trust_env=False
+        ) as client:
             resp = await client.post(
                 f"{base}/v1/memory/export_skills", json=payload, headers=headers
             )

@@ -40,11 +40,11 @@ def test_empty_env_var_falls_back_to_default(tmp_path, monkeypatch):
     assert daemon._runtime.compactor.config.summary_instructions is None
 
 
-def test_pin_allows_harness_034():
+def test_pin_allows_harness_035():
     import importlib.metadata
 
 
     reqs = importlib.metadata.requires("fusion-agent-studio") or []
     harness = [r for r in reqs if r.startswith("fusion-harness")]
     assert harness, "fusion-harness requirement missing"
-    assert "0.34" in harness[0], "pin must allow harness 0.34: %s" % harness[0]
+    assert "0.35" in harness[0], "pin must allow harness 0.35: %s" % harness[0]

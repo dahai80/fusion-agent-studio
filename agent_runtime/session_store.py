@@ -180,8 +180,18 @@ class ClusterSessionStore(SessionStore):
 
         url = f"{self.base_url}{path}"
         try:
+            # Cluster session store is an intranet/loopback service: bypass
+            # proxy env / macOS system proxy (trust_env=False, same pattern
+            # as api_cluster_ops) — a system proxy would otherwise intercept
+            # the store host and turn "unreachable" into a bogus http 502.
             resp = httpx.request(
-                method, url, json=json_body, params=params, headers=self._headers(), timeout=10.0
+                method,
+                url,
+                json=json_body,
+                params=params,
+                headers=self._headers(),
+                timeout=10.0,
+                trust_env=False,
             )
         except Exception as e:
             logger.error("cluster session store unreachable method=%s url=%s: %s", method, url, e)

@@ -9,7 +9,14 @@ class _Resp:
 
 
 class _Gateway:
-    def __init__(self, content="MLX SUMMARY", exc=None):
+    # harness 0.35 _source_guard drops summary lines whose tokens lack
+    # support (>=0.5) against the compacted history — the canned summary
+    # must quote tokens that actually appear in _long_messages().
+    def __init__(
+        self,
+        content="MLX SUMMARY: question 0 TODO item 0 tool output",
+        exc=None,
+    ):
         self.content = content
         self.exc = exc
         self.calls = 0

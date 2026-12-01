@@ -371,9 +371,17 @@ def make_studio_agent_fn(runtime):
             privacy=str((spec.metadata or {}).get("privacy", "") or ""),
         )
         report = await runner.run(sspec)
+        # Issue #835: a failed subagent run must surface as a raised error,
+        # not as a returned summary string. The kernel contract marks an
+        # agent_fn exception as status="failed" (error preserved on the
+        # SubagentResult); returning the failure text made every downstream
+        # consumer (teams.run_member, bizplane dispatch) record a dead run
+        # as completed and write the error prose as the stage artifact.
+        if not getattr(report, "ok", True):
+            error = str(getattr(report, "error", "") or "subagent run failed")
+            logger.warning("kernel agent_fn subagent failed name=%s error=%s", spec.name, error)
+            raise RuntimeError(f"subagent {spec.name} failed: {error}")
         text = str(getattr(report, "report", "") or "")
-        if not getattr(report, "ok", True) and getattr(report, "error", None):
-            text = text or f"subagent failed: {report.error}"
         # issue #826: charge the harness session so SubagentResult.tokens_spent
         # (and every budget cap keyed on it) reflects real token spend. The
         # studio SubAgentReport tracked the count, but the bridge dropped it.

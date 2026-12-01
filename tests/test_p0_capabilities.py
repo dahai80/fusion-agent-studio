@@ -94,7 +94,15 @@ class TestHttpRequestTool:
     async def test_invalid_url(self):
         tool = HttpRequestTool()
         result = await tool.execute(method="GET", url="http://nonexistent-domain-xyz-123.com")
-        assert "Error" in result or "Connection" in result or "Failed" in result
+        # Behind a system proxy the proxy resolves the dead domain itself and
+        # answers 502 Bad Gateway — still a failure indication, same class as
+        # the direct-connect error text.
+        assert (
+            "Error" in result
+            or "Connection" in result
+            or "Failed" in result
+            or "Status: 5" in result
+        )
 
     @pytest.mark.asyncio
     async def test_timeout(self):
