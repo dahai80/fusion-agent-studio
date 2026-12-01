@@ -212,6 +212,17 @@ start() {
     # need multi-minute LLM calls; keep a persistent home for the per-call
     # timeout so supervisor auto-recovery respawns (clean env) keep it.
     export FUSION_LLM_TIMEOUT="${FUSION_LLM_TIMEOUT:-900}"
+
+    # #838: macOS reads the SystemConfiguration proxy (Clash on 127.0.0.1:7897)
+    # even with no proxy env vars set (urllib.getproxies_macosx_sysconf), and
+    # httpx trust_env=True then routes the daemon's loopback calls (mlx health
+    # probe, model discovery, subagent chat) through the proxy pool — health
+    # probe 1.33s vs 0.01s direct, or outright 503/502. Pin loopback bypass
+    # unless the operator already set it (env.local sourced above wins).
+    export no_proxy="${no_proxy:-127.0.0.1,localhost,::1}"
+    export NO_PROXY="${NO_PROXY:-127.0.0.1,localhost,::1}"
+    log_info "no_proxy=${no_proxy}"
+
     nohup python3 -m agent_runtime.daemon_server >> "$STDOUT_LOG" 2>> "$STDERR_LOG" &
     local pid=$!
     echo "$pid" > "$PID_FILE"
@@ -341,6 +352,10 @@ install_launchd() {
         <string>L2</string>
         <key>FUSION_PLUGINS_ENABLE</key>
         <string>1</string>
+        <key>no_proxy</key>
+        <string>127.0.0.1,localhost,::1</string>
+        <key>NO_PROXY</key>
+        <string>127.0.0.1,localhost,::1</string>
     </dict>
 </dict>
 </plist>
