@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 VALID_STATS = ("mean", "sign", "trimmed_mean")
 VALID_CONTAINMENT = ("verbatim", "fuzzy")
+VALID_ANCHORS = ("none", "incumbent")
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
@@ -63,6 +64,7 @@ def _score_output(
         "rule_recall": round(recall, 6),
         "missing_rules": missing_rules,
     }
+
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
@@ -122,11 +124,30 @@ def run_round(
     trim_frac: float = 0.125,
     containment: str = "verbatim",
     memory: Optional[EvolutionMemory] = None,
+    anchor: str = "none",
+    anchor_tol: float = 0.05,
 ) -> Tuple[str, Dict[str, Any]]:
     if stat not in VALID_STATS:
         raise ValueError("stat must be one of: mean, sign, trimmed_mean")
     if containment not in VALID_CONTAINMENT:
         raise ValueError("containment must be one of: verbatim, fuzzy")
+    if anchor not in VALID_ANCHORS:
+        raise ValueError("anchor must be one of: none, incumbent")
+    # anchor="incumbent" guards a single-round erosion shape: a candidate
+    # can win the paired gate on average while dropping one fixture far
+    # below its incumbent level; without the check that loss enters the
+    # deployed state (arXiv 2610.40416 TAME Prop 1). Needs the standalone
+    # per-fixture check from fusion-harness >= 0.40 (#223).
+    anchor_violations_fn = None
+    if anchor != "none":
+        import fusion_harness.selection as _selection
+
+        anchor_violations_fn = getattr(_selection, "anchor_violations", None)
+        if anchor_violations_fn is None:
+            raise ValueError(
+                "anchor requires fusion-harness >= 0.40 "
+                "(selection.anchor_violations); upgrade fusion-harness or drop anchor (default none)"
+            )
     if not fixtures:
         raise ValueError("fixtures is required")
     trials = max(1, int(trials))
@@ -190,6 +211,23 @@ def run_round(
         )
     verdict = compare_paired(inc_means, cand_means, **gate_kwargs)
     kept = verdict["verdict"] == "keep"
+    if kept and anchor != "none":
+        fixture_names = [f.get("name", "?") for f in fixtures]
+        violations = anchor_violations_fn(
+            dict(zip(fixture_names, inc_means)), fixture_names, cand_means, anchor_tol
+        )
+        if violations:
+            verdict = dict(verdict)
+            verdict["verdict"] = "rollback"
+            verdict["anchor_violations"] = violations
+            kept = False
+            logger.warning(
+                "evolution driver: anchor=%s refused candidate — fixtures below "
+                "incumbent level minus tol %.3f: %s",
+                anchor,
+                anchor_tol,
+                violations,
+            )
     new_incumbent = cand_prompt if kept else incumbent
 
     if memory is not None:
@@ -233,7 +271,9 @@ def run_round(
     return new_incumbent, result
 
 
-def _mlx_chat(base_url: str, model: str, messages: List[Dict[str, str]], temperature: float, max_tokens: int) -> str:
+def _mlx_chat(
+    base_url: str, model: str, messages: List[Dict[str, str]], temperature: float, max_tokens: int
+) -> str:
     import httpx
 
     resp = httpx.post(
@@ -253,11 +293,17 @@ def _mlx_chat(base_url: str, model: str, messages: List[Dict[str, str]], tempera
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(description="Run one evolution round over a component prompt")
-    ap.add_argument("--fixtures", required=True, help="path to fixtures JSON ({\"fixtures\": [...]})")
+    ap.add_argument("--fixtures", required=True, help='path to fixtures JSON ({"fixtures": [...]})')
     ap.add_argument("--component", required=True)
-    ap.add_argument("--incumbent", default="", help="inline incumbent prompt; empty = first fixture-less read from --incumbent-file")
+    ap.add_argument(
+        "--incumbent",
+        default="",
+        help="inline incumbent prompt; empty = first fixture-less read from --incumbent-file",
+    )
     ap.add_argument("--incumbent-file", default="")
-    ap.add_argument("--memory", default="", help="evolution memory JSONL path (empty = in-memory only)")
+    ap.add_argument(
+        "--memory", default="", help="evolution memory JSONL path (empty = in-memory only)"
+    )
     ap.add_argument("--proposer-model", default="Qwen--Qwen3-8B")
     ap.add_argument("--executor-model", default="mlx-community--Qwen3.5-4B-MLX-4bit")
     ap.add_argument("--rounds", type=int, default=1)
@@ -267,6 +313,8 @@ def main() -> None:
     ap.add_argument("--stat", choices=list(VALID_STATS), default="mean")
     ap.add_argument("--trim-frac", type=float, default=0.125)
     ap.add_argument("--containment", choices=list(VALID_CONTAINMENT), default="verbatim")
+    ap.add_argument("--anchor", choices=list(VALID_ANCHORS), default="none")
+    ap.add_argument("--anchor-tol", type=float, default=0.05)
     ap.add_argument("--max-tokens", type=int, default=1024)
     args = ap.parse_args()
 
@@ -321,7 +369,9 @@ def main() -> None:
         ).strip()
 
     for round_idx in range(args.rounds):
-        logger.info("=== evolution round %d/%d component=%s ===", round_idx + 1, args.rounds, args.component)
+        logger.info(
+            "=== evolution round %d/%d component=%s ===", round_idx + 1, args.rounds, args.component
+        )
         incumbent, result = run_round(
             args.component,
             incumbent,
@@ -335,6 +385,8 @@ def main() -> None:
             trim_frac=args.trim_frac,
             containment=args.containment,
             memory=memory,
+            anchor=args.anchor,
+            anchor_tol=args.anchor_tol,
         )
         if result["verdict"] == "skip":
             logger.info("round skipped: %s", result.get("reason"))

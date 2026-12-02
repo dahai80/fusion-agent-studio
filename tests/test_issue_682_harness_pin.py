@@ -69,6 +69,8 @@ def test_pin_admits_installed_kernel_surface():
     # 0.36-0.38 additive releases must stay admitted (#842)
     assert Version("0.36.0") in spec
     assert Version("0.38.0") in spec
+    # 0.40 admission: selection.anchor_violations (fusion-harness #223)
+    assert Version("0.40.0") in spec
 
 
 def test_pin_still_bounds_minor_and_major():
@@ -90,5 +92,5 @@ def test_pin_still_bounds_minor_and_major():
     assert Version("0.32.0") not in spec
     assert Version("0.33.0") not in spec
     assert Version("0.34.0") not in spec
-    assert Version("0.39.0") not in spec
+    assert Version("0.41.0") not in spec
     assert Version("0.6.9") not in spec
