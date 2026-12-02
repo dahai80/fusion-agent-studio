@@ -3,10 +3,16 @@ gate -> record loop over any component's prompt, consuming the harness
 selection/oracle options. Executor and proposer are injected callables so
 tests run with zero model calls."""
 
-
 import pytest
 
 from agent_runtime import evolution_driver as ed
+
+try:
+    from fusion_harness.selection import anchor_violations  # noqa: F401
+
+    _HAS_ANCHOR_HELPER = True
+except ImportError:
+    _HAS_ANCHOR_HELPER = False
 
 FIXTURE_OK = {
     "name": "fx-ok",
@@ -37,9 +43,7 @@ def test_render_and_scores_executor_output():
 
 
 def test_render_and_score_marks_missing_marker():
-    score = ed.render_and_score(
-        lambda fx: "unrelated text", FIXTURE_OK, containment="verbatim"
-    )
+    score = ed.render_and_score(lambda fx: "unrelated text", FIXTURE_OK, containment="verbatim")
     assert score == 1.0
 
 
@@ -93,8 +97,14 @@ def test_run_round_passes_stat_to_gate(monkeypatch):
     def fake_gate(inc, cand, alpha=0.05, seed=0, stat="mean", trim_frac=0.125, **kw):
         seen["stat"] = stat
         seen["trim_frac"] = trim_frac
-        return {"verdict": "rollback", "delta": 0.0, "p": 1.0, "noise_band": 0.0,
-                "incumbent_mean": 0.0, "candidate_mean": 0.0}
+        return {
+            "verdict": "rollback",
+            "delta": 0.0,
+            "p": 1.0,
+            "noise_band": 0.0,
+            "incumbent_mean": 0.0,
+            "candidate_mean": 0.0,
+        }
 
     monkeypatch.setattr(ed, "compare_paired", fake_gate)
     ed.run_round(
@@ -114,7 +124,9 @@ def test_run_round_passes_stat_to_gate(monkeypatch):
 def test_run_round_rejects_unknown_stat():
     with pytest.raises(ValueError, match="stat"):
         ed.run_round(
-            "c", "i", [FIXTURE_OK],
+            "c",
+            "i",
+            [FIXTURE_OK],
             lambda i, f, e, l: {"prompt": "p"},
             lambda prompt, fx: "x",
             stat="median",
@@ -146,3 +158,100 @@ def test_parse_json_reply_plain_and_fenced():
     assert ed.parse_json_reply(fenced)["prompt"] == "p"
     with pytest.raises(ValueError):
         ed.parse_json_reply("no json here")
+
+
+def _anchor_fixtures():
+    # 14 win fixtures (two markers each: incumbent holds one marker ->
+    # 1.5, candidate holds both -> 2.0) plus one anchor fixture (marker +
+    # rule: incumbent 2.0, candidate drops the marker -> 1.0). The
+    # candidate wins the average (exact p ~ 0.0065, keep) while eroding
+    # the anchor fixture below its incumbent level — the single-round
+    # erosion shape the anchor guard exists for.
+    fixtures = [
+        {
+            "name": "fx-win-%d" % i,
+            "messages": [{"role": "user", "content": "t"}],
+            "task_markers": ["m1", "m2"],
+            "rules": ["R"],
+        }
+        for i in range(14)
+    ]
+    fixtures.append(
+        {
+            "name": "fx-anchor",
+            "messages": [{"role": "user", "content": "t"}],
+            "task_markers": ["m1"],
+            "rules": ["R"],
+        }
+    )
+    return fixtures
+
+
+def _anchor_execute(prompt, fx):
+    if prompt == "candidate":
+        if fx["name"] == "fx-anchor":
+            return "has R only"
+        return "has m1 m2 and R"
+    return "has m1 and R"
+
+
+def test_run_round_default_anchor_keeps_eroding_candidate():
+    incumbent, result = ed.run_round(
+        "test:component",
+        "incumbent",
+        _anchor_fixtures(),
+        lambda i, f, e, l: {"rationale": "r", "predicted_outcomes": [], "prompt": "candidate"},
+        _anchor_execute,
+        trials=1,
+        seed=0,
+    )
+    assert result["verdict"] == "keep"
+    assert incumbent == "candidate"
+
+
+@pytest.mark.skipif(
+    not _HAS_ANCHOR_HELPER,
+    reason="requires fusion-harness >= 0.40 (selection.anchor_violations)",
+)
+def test_run_round_incumbent_anchor_blocks_eroding_candidate():
+    incumbent, result = ed.run_round(
+        "test:component",
+        "incumbent",
+        _anchor_fixtures(),
+        lambda i, f, e, l: {"rationale": "r", "predicted_outcomes": [], "prompt": "candidate"},
+        _anchor_execute,
+        trials=1,
+        seed=0,
+        anchor="incumbent",
+        anchor_tol=0.05,
+    )
+    assert result["verdict"] == "rollback"
+    assert result["anchor_violations"] == ["fx-anchor"]
+    assert incumbent == "incumbent"
+
+
+def test_run_round_rejects_unknown_anchor():
+    with pytest.raises(ValueError, match="anchor"):
+        ed.run_round(
+            "c",
+            "i",
+            [FIXTURE_OK],
+            lambda i, f, e, l: {"prompt": "p"},
+            lambda prompt, fx: "x",
+            anchor="best",
+        )
+
+
+def test_run_round_anchor_on_old_harness_fails_visibly(monkeypatch):
+    import fusion_harness.selection as sel
+
+    monkeypatch.delattr(sel, "anchor_violations", raising=False)
+    with pytest.raises(ValueError, match="0.40"):
+        ed.run_round(
+            "c",
+            "i",
+            [FIXTURE_OK],
+            lambda i, f, e, l: {"prompt": "p"},
+            lambda prompt, fx: "x",
+            anchor="incumbent",
+        )
