@@ -92,5 +92,5 @@ def test_pin_still_bounds_minor_and_major():
     assert Version("0.32.0") not in spec
     assert Version("0.33.0") not in spec
     assert Version("0.34.0") not in spec
-    assert Version("0.41.0") not in spec
+    assert Version("0.42.0") not in spec
     assert Version("0.6.9") not in spec

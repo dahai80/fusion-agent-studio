@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 VALID_STATS = ("mean", "sign", "trimmed_mean")
 VALID_CONTAINMENT = ("verbatim", "fuzzy")
-VALID_ANCHORS = ("none", "incumbent")
+VALID_ANCHORS = ("none", "incumbent", "record")
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
@@ -132,7 +132,7 @@ def run_round(
     if containment not in VALID_CONTAINMENT:
         raise ValueError("containment must be one of: verbatim, fuzzy")
     if anchor not in VALID_ANCHORS:
-        raise ValueError("anchor must be one of: none, incumbent")
+        raise ValueError("anchor must be one of: none, incumbent, record")
     # anchor="incumbent" guards a single-round erosion shape: a candidate
     # can win the paired gate on average while dropping one fixture far
     # below its incumbent level; without the check that loss enters the
@@ -148,6 +148,34 @@ def run_round(
                 "anchor requires fusion-harness >= 0.40 "
                 "(selection.anchor_violations); upgrade fusion-harness or drop anchor (default none)"
             )
+    # anchor="record" bounds every fixture below the best level ever
+    # DEPLOYED, not just this round's incumbent: a candidate can erode a
+    # fixture relative to a peak reached rounds ago and still clear the
+    # current-incumbent check, and that loss accumulates across rounds
+    # (TAME Prop 1, whole-run bound). Reference levels are read from the
+    # latest record's eval_context["anchor_levels"] (written on every
+    # keep below), so record mode needs a memory instance and
+    # fusion-harness >= 0.41 (EvolutionMemory.latest_record, #226).
+    # Fixtures absent from the stored levels start at this round's
+    # incumbent mean; stale names are dropped.
+    reference_levels: Dict[str, float] = {}
+    if anchor == "record":
+        if memory is None:
+            raise ValueError(
+                "anchor=record requires a memory instance (--memory); "
+                "cross-run reference levels live in the latest record's eval_context"
+            )
+        latest_fn = getattr(memory, "latest_record", None)
+        if latest_fn is None:
+            raise ValueError(
+                "anchor=record requires fusion-harness >= 0.41 "
+                "(EvolutionMemory.latest_record); upgrade fusion-harness or use anchor=incumbent"
+            )
+        prior = latest_fn(component)
+        if prior is not None:
+            reference_levels = {
+                k: float(v) for k, v in prior.eval_context.get("anchor_levels", {}).items()
+            }
     if not fixtures:
         raise ValueError("fixtures is required")
     trials = max(1, int(trials))
@@ -211,11 +239,18 @@ def run_round(
         )
     verdict = compare_paired(inc_means, cand_means, **gate_kwargs)
     kept = verdict["verdict"] == "keep"
+    fixture_names = [f.get("name", "?") for f in fixtures]
+    if anchor == "record":
+        # stored levels take precedence over this round's incumbent means
+        # for shared fixtures; new fixtures start at the incumbent level
+        anchor_levels = {
+            **dict(zip(fixture_names, inc_means)),
+            **reference_levels,
+        }
+    else:
+        anchor_levels = dict(zip(fixture_names, inc_means))
     if kept and anchor != "none":
-        fixture_names = [f.get("name", "?") for f in fixtures]
-        violations = anchor_violations_fn(
-            dict(zip(fixture_names, inc_means)), fixture_names, cand_means, anchor_tol
-        )
+        violations = anchor_violations_fn(anchor_levels, fixture_names, cand_means, anchor_tol)
         if violations:
             verdict = dict(verdict)
             verdict["verdict"] = "rollback"
@@ -229,6 +264,13 @@ def run_round(
                 violations,
             )
     new_incumbent = cand_prompt if kept else incumbent
+
+    kept_levels: Dict[str, float] = {}
+    if kept and anchor != "none":
+        kept_levels = {
+            name: max(anchor_levels.get(name, cm), cm)
+            for name, cm in zip(fixture_names, cand_means)
+        }
 
     if memory is not None:
         memory.append(
@@ -253,6 +295,7 @@ def run_round(
                     "fixtures": len(fixtures),
                     "stat": stat,
                     "containment": containment,
+                    **({"anchor_levels": kept_levels} if kept_levels else {}),
                 },
                 provenance="fusion-agent-studio/evolution_driver",
             )
