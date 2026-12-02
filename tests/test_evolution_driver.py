@@ -255,3 +255,163 @@ def test_run_round_anchor_on_old_harness_fails_visibly(monkeypatch):
             lambda prompt, fx: "x",
             anchor="incumbent",
         )
+
+
+def _record_scenarios_fixtures():
+    # Eight win fixtures (candidate doubles marker recall) plus one tie
+    # fixture where candidate does not move the current level. The tie
+    # fixture previously peaked at 2.0 (stored level); this round both
+    # arms score 1.0 there — erosion vs the STORED record level that
+    # only anchor=record can catch, invisible to anchor=incumbent.
+    fixtures = [
+        {
+            "name": "fx-w%d" % i,
+            "messages": [{"role": "user", "content": "t"}],
+            "task_markers": ["m1", "m2"],
+            "rules": [],
+        }
+        for i in range(8)
+    ]
+    fixtures.append(
+        {
+            "name": "fx-a",
+            "messages": [{"role": "user", "content": "t"}],
+            "task_markers": ["m1", "m2"],
+            "rules": [],
+        }
+    )
+    return fixtures
+
+
+def _record_scenario_execute(prompt, fx):
+    if prompt == "candidate":
+        return "m1" if fx["name"] == "fx-a" else "m1 m2"
+    return "m1"
+
+
+def _memory_with_levels(tmp_path, levels):
+    from fusion_harness.evolution_memory import EvolutionMemory, EvolutionRecord
+
+    mem = EvolutionMemory(path=str(tmp_path / "mem.jsonl"))
+    mem.append(
+        EvolutionRecord(
+            component="test:component",
+            rationale="seed",
+            predicted_outcomes=["x"],
+            observed_outcomes=["seed"],
+            verdict="keep",
+            eval_context={"anchor_levels": levels},
+            provenance="test",
+        )
+    )
+    return mem
+
+
+@pytest.mark.skipif(
+    not _HAS_ANCHOR_HELPER,
+    reason="requires fusion-harness >= 0.40 (selection.anchor_violations)",
+)
+def test_record_anchor_blocks_below_stored_level(tmp_path):
+    mem = _memory_with_levels(tmp_path, {"fx-a": 2.0})
+    incumbent, result = ed.run_round(
+        "test:component",
+        "incumbent",
+        _record_scenarios_fixtures(),
+        lambda i, f, e, l: {"rationale": "r", "predicted_outcomes": ["x"], "prompt": "candidate"},
+        _record_scenario_execute,
+        trials=1,
+        seed=0,
+        memory=mem,
+        anchor="record",
+        anchor_tol=0.05,
+    )
+    assert result["verdict"] == "rollback"
+    assert result["anchor_violations"] == ["fx-a"]
+    assert incumbent == "incumbent"
+
+
+@pytest.mark.skipif(
+    not _HAS_ANCHOR_HELPER,
+    reason="requires fusion-harness >= 0.40 (selection.anchor_violations)",
+)
+def test_incumbent_anchor_misses_cross_run_erosion(tmp_path):
+    # Same scenario with anchor=incumbent: the candidate clears the
+    # current-incumbent check, demonstrating why record mode exists.
+    mem = _memory_with_levels(tmp_path, {"fx-a": 2.0})
+    incumbent, result = ed.run_round(
+        "test:component",
+        "incumbent",
+        _record_scenarios_fixtures(),
+        lambda i, f, e, l: {"rationale": "r", "predicted_outcomes": ["x"], "prompt": "candidate"},
+        _record_scenario_execute,
+        trials=1,
+        seed=0,
+        memory=mem,
+        anchor="incumbent",
+        anchor_tol=0.05,
+    )
+    assert result["verdict"] == "keep"
+    assert incumbent == "candidate"
+
+
+@pytest.mark.skipif(
+    not _HAS_ANCHOR_HELPER,
+    reason="requires fusion-harness >= 0.40 (selection.anchor_violations)",
+)
+def test_record_anchor_persists_levels_on_keep(tmp_path):
+    fixtures = [
+        {
+            "name": "fx-%d" % i,
+            "messages": [{"role": "user", "content": "t"}],
+            "task_markers": ["m1"],
+            "rules": [],
+        }
+        for i in range(8)
+    ]
+    mem = _memory_with_levels(tmp_path, {"fx-0": 0.5})
+    incumbent, result = ed.run_round(
+        "test:component",
+        "incumbent",
+        fixtures,
+        lambda i, f, e, l: {"rationale": "r", "predicted_outcomes": ["x"], "prompt": "candidate"},
+        lambda prompt, fx: "m1" if prompt == "candidate" else "no",
+        trials=1,
+        seed=0,
+        memory=mem,
+        anchor="record",
+        anchor_tol=0.05,
+    )
+    assert result["verdict"] == "keep"
+    record = mem.latest_record("test:component")
+    levels = record.eval_context["anchor_levels"]
+    assert levels["fx-0"] == 2.0
+    assert all(levels["fx-%d" % i] == 2.0 for i in range(1, 8))
+
+
+def test_record_anchor_requires_memory():
+    with pytest.raises(ValueError, match="memory"):
+        ed.run_round(
+            "c",
+            "i",
+            [FIXTURE_OK],
+            lambda i, f, e, l: {"prompt": "p"},
+            lambda prompt, fx: "x",
+            anchor="record",
+        )
+
+
+def test_record_anchor_on_old_harness_fails_visibly(tmp_path, monkeypatch):
+    from fusion_harness.evolution_memory import EvolutionMemory
+
+    mem = EvolutionMemory(path=str(tmp_path / "mem.jsonl"))
+    monkeypatch.delattr(type(mem), "latest_record", raising=False)
+    with pytest.raises(ValueError, match="0.41"):
+        ed.run_round(
+            "test:component",
+            "i",
+            [FIXTURE_OK],
+            lambda i, f, e, l: {"prompt": "p"},
+            lambda prompt, fx: "x",
+            memory=mem,
+            anchor="record",
+        )
