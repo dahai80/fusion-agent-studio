@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.10 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.11 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/e5/5e/51bc4bd9dfdbd69b608de9650b24478e3fe449caf6db6b36677d7dc065ae/fusion_agent_studio-0.19.10.tar.gz"
-  sha256 "2a5fcfabd319e2d634bc27b247200254388fed2743489edcd31b660832d717ac"
+  url "https://files.pythonhosted.org/packages/a3/1a/960eed8be06e48f614ea4689c57ae7da477138099b12ef5f08343fcd4815/fusion_agent_studio-0.19.11.tar.gz"
+  sha256 "a14211ecfdbf37fd11f85c95586af7f09825a761cd7ffcdc5b1ed0736f505683"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -69,8 +69,8 @@ class FusionAgentStudio < Formula
     sha256 "931cf780c123d49442091504b83f8a14de1d0867478513957e073334f5dda115"
   end
   resource "fusion-harness" do
-    url "https://files.pythonhosted.org/packages/bf/79/c95a653afe92f2982ad53ba813f347c14fd7dfed2dd90de2405f1b29ccc7/fusion_harness-0.40.0-py3-none-any.whl"
-    sha256 "f97f41032c29d730bee3c3aed1fa747754499e58b0a3728c4eb4c9a22500c276"
+    url "https://files.pythonhosted.org/packages/d3/9d/d6afe9774c09492189875a51a89c1db08818a5ecaf369f1669a6c69ebaff/fusion_harness-0.41.0-py3-none-any.whl"
+    sha256 "0a79769540055134326084698428c568b74d74653b3b5f5c4a6ffef59b998f21"
   end
   resource "h11" do
     url "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl"
