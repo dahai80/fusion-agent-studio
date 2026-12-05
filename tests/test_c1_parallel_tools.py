@@ -20,7 +20,7 @@ from agent_runtime.graph import AgentGraph, NodeConfig
 from agent_runtime.llm_gateway import LLMGateway, ModelConfig
 from agent_runtime.runtime import AgentRuntime
 from server.fusion_mlx_client import LLMResponse, StreamChunk
-from tools.base import BaseTool
+from tools.base import BaseTool, ToolResult
 from tools.registry import ToolRegistry
 
 
@@ -41,6 +41,94 @@ class WriteTool(BaseTool):
 
     async def execute(self, path="", content="", **kwargs) -> str:
         return f"Wrote {path}"
+
+
+class TypedToolResultTool(BaseTool):
+    name = "typed_tool_result"
+    description = "returns a typed tool result"
+    parameters = {}
+    readonly = True
+
+    def __init__(self, result: ToolResult):
+        self.result = result
+
+    async def execute(self, **kwargs):
+        return self.result
+
+
+class RecordingHooks:
+    def __init__(self):
+        self.events = []
+
+    async def fire(self, event, payload, **kwargs):
+        self.events.append(event)
+        return None
+
+
+def _typed_graph(parallel: bool) -> AgentGraph:
+    graph = AgentGraph(name="typed_tool_result", start_node_id="start")
+    graph.stop_on_tool_error = True
+    graph.add_node("start", NodeConfig(type="start", label="start"))
+    graph.add_node(
+        "llm1",
+        NodeConfig(
+            type="llm",
+            label="llm1",
+            model="test-model",
+            parallel_tool_calls=parallel,
+        ),
+    )
+    graph.add_node("end", NodeConfig(type="end", label="end"))
+    graph.add_edge("start", "llm1")
+    graph.add_edge("llm1", "end")
+    return graph
+
+
+class TestTypedToolResultExecution:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("parallel", [False, True])
+    async def test_typed_failure_stops_execution(self, parallel):
+        result = ToolResult(success=False, output="not completed", error="not completed")
+        registry = ToolRegistry()
+        registry.register(TypedToolResultTool(result))
+        rt, _ = _make_runtime(
+            [
+                _llm_response(tool_calls=[_tc("typed_tool_result", {})]),
+                _llm_response(content="done"),
+            ]
+        )
+        rt.tools = registry
+        hooks = RecordingHooks()
+        rt.hooks = hooks
+        events = await _collect(rt, _typed_graph(parallel), "run")
+        tool_results = [e for e in events if e.type == AgentEventType.TOOL_RESULT]
+        assert [e.content for e in tool_results] == ["Error: not completed"]
+        assert "POST_TOOL_USE_FAILURE" in hooks.events
+        error_events = [e for e in events if e.type == AgentEventType.ERROR]
+        assert len(error_events) == 1
+        assert error_events[0].metadata.get("tool_error") is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("parallel", [False, True])
+    async def test_typed_success_does_not_stop_despite_error_prefix(self, parallel):
+        result = ToolResult(success=True, output="Error: harmless label")
+        registry = ToolRegistry()
+        registry.register(TypedToolResultTool(result))
+        rt, _ = _make_runtime(
+            [
+                _llm_response(tool_calls=[_tc("typed_tool_result", {})]),
+                _llm_response(content="done"),
+            ]
+        )
+        rt.tools = registry
+        hooks = RecordingHooks()
+        rt.hooks = hooks
+        events = await _collect(rt, _typed_graph(parallel), "run")
+        tool_results = [e for e in events if e.type == AgentEventType.TOOL_RESULT]
+        assert [e.content for e in tool_results] == ["Error: harmless label"]
+        assert "POST_TOOL_USE" in hooks.events
+        assert "POST_TOOL_USE_FAILURE" not in hooks.events
+        assert not [e for e in events if e.type == AgentEventType.ERROR]
 
 
 def _llm_response(content="", tool_calls=None):
