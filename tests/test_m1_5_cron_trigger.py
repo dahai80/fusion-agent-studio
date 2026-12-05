@@ -110,7 +110,6 @@ def _make_job(graph_id="g-cron-test", job_id="cron-test-1", fire_time=None):
 
 
 class TestCronTriggerTaskCreation:
-    @pytest.mark.asyncio
     async def test_cron_creates_task_not_sync_exec(self, daemon, tmp_path):
         _make_graph(daemon, "g-cron-1")
         job = _make_job(graph_id="g-cron-1", job_id="j1", fire_time=1000000)
@@ -198,3 +197,41 @@ class TestCronTriggerTaskCreation:
         get = await _rpc_call(daemon.socket_path, "task.get", {"task_id": result["task_id"]})
         task = get["result"]["task"]
         assert task["team"] == "ops"
+
+    async def test_async_close_awaits_job_thread_writes(self, tmp_path, monkeypatch):
+        import sqlite3
+        import threading
+        from contextlib import closing
+
+        from agent_runtime.triggers import CronManager
+
+        path = tmp_path / "cron.db"
+        manager = CronManager(db_path=str(path))
+        job = _make_job(job_id="stop-drain")
+        job.loop_mode = "event_driven"
+        manager.register(job)
+        assert manager.trigger_event(job.id)
+        write_started = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        save = manager._save_execution
+
+        def gated_write(exe):
+            loop.call_soon_threadsafe(write_started.set)
+            assert release.wait(5)
+            save(exe)
+
+        monkeypatch.setattr(manager, "_save_execution", gated_write)
+        manager.start()
+        try:
+            await asyncio.wait_for(write_started.wait(), timeout=2)
+            stop_task = asyncio.create_task(manager.aclose())
+            done, _ = await asyncio.wait({stop_task}, timeout=0.1)
+        finally:
+            release.set()
+        await asyncio.wait_for(stop_task, timeout=2)
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT job_id, status FROM cron_executions").fetchall() == [
+                (job.id, "no_handler")
+            ]
+        assert not done
