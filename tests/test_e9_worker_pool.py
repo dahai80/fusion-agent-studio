@@ -78,6 +78,19 @@ class TestWorkerPool:
         with pytest.raises(ValueError):
             WorkerPool(size=0)
 
+    async def test_default_workspace_uses_studio_home(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        studio = tmp_path / "studio"
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("FUSION_AGENT_STUDIO_HOME", str(studio))
+        pool = WorkerPool(size=1)
+        await pool.start()
+        try:
+            assert (studio / "workers" / "worker-0").is_dir()
+            assert not (home / ".fusion-agent-studio").exists()
+        finally:
+            await pool.stop()
+
     async def test_stats_shape(self, tmp_path):
         async def ex(payload, session_id="", workspace=""):
             return {"output": "x"}

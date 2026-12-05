@@ -17,7 +17,7 @@ import pytest
 from agent_runtime.context import AgentEventType
 from agent_runtime.graph import AgentGraph, NodeConfig
 from agent_runtime.runtime import AgentRuntime
-from tools.base import BaseTool
+from tools.base import BaseTool, ToolResult
 from tools.registry import ToolRegistry
 
 
@@ -46,6 +46,19 @@ class ErrorJsonTool(BaseTool):
 
     async def execute(self, **kwargs) -> str:
         return json.dumps({"error": "model 500", "status": "failed"})
+
+
+class TypedToolResultTool(BaseTool):
+    name = "typed_tool_result"
+    description = "returns a typed tool result"
+    parameters = {}
+    result: ToolResult | None = None
+
+    def __init__(self, result: ToolResult):
+        self.result = result
+
+    async def execute(self, **kwargs):
+        return self.result
 
 
 class OkTool(BaseTool):
@@ -150,6 +163,40 @@ class TestStopOnToolError:
         assert not error_events, "default off must NOT emit an ERROR event"
         tool_results = [e for e in events if e.type == AgentEventType.TOOL_RESULT]
         assert "ok_tool" in [e.name for e in tool_results], "cascade must continue"
+
+    @pytest.mark.asyncio
+    async def test_typed_failure_stops_cascade(self):
+        result = ToolResult(success=False, output="not completed", error="not completed")
+        registry = ToolRegistry()
+        registry.register(TypedToolResultTool(result))
+        registry.register(OkTool())
+        graph = _two_tool_graph(stop_on_tool_error=True, first_tool="typed_tool_result")
+        runtime = AgentRuntime(MockMLXClient(), registry)
+        events = []
+        async for event in runtime.execute_graph(graph, "go"):
+            events.append(event)
+        tool_results = [e for e in events if e.type == AgentEventType.TOOL_RESULT]
+        assert [e.content for e in tool_results] == ["Error: not completed"]
+        error_events = [e for e in events if e.type == AgentEventType.ERROR]
+        assert len(error_events) == 1
+        assert error_events[0].metadata.get("tool_error") is True
+        assert "not completed" in error_events[0].content
+
+    @pytest.mark.asyncio
+    async def test_typed_success_continues_despite_error_prefix(self):
+        result = ToolResult(success=True, output="Error: harmless label")
+        registry = ToolRegistry()
+        registry.register(TypedToolResultTool(result))
+        registry.register(OkTool())
+        graph = _two_tool_graph(stop_on_tool_error=True, first_tool="typed_tool_result")
+        runtime = AgentRuntime(MockMLXClient(), registry)
+        events = []
+        async for event in runtime.execute_graph(graph, "go"):
+            events.append(event)
+        assert not [e for e in events if e.type == AgentEventType.ERROR]
+        tool_results = [e for e in events if e.type == AgentEventType.TOOL_RESULT]
+        assert "Error: harmless label" in [e.content for e in tool_results]
+        assert "ok_tool" in [e.name for e in tool_results]
 
 
 class TestStopOnToolErrorGraphRoundtrip:

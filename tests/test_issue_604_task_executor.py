@@ -238,6 +238,25 @@ class TestOrphanRecovery:
         assert any("orphan reset" in h["reason"] for h in _history(d2_store, orphan.task_id))
 
 
+class TestLifecycle:
+    async def test_stop_cancels_running_children(self, daemon, monkeypatch):
+        store = daemon._get_task_store()
+        executor = daemon._get_task_executor()
+        entered = asyncio.get_running_loop().create_future()
+
+        async def blocked_dispatch(task):
+            entered.set_result((task.task_id, asyncio.current_task()))
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(executor, "_execute_agent", blocked_dispatch)
+        submitted = _submit(store, agent_id="governance-steward")
+        task_id, child = await asyncio.wait_for(entered, timeout=5)
+        assert task_id == submitted.task_id
+        assert store.get(task_id).status == "running"
+        await asyncio.wait_for(executor.stop(), timeout=1)
+        assert child.cancelled()
+
+
 class TestDisabledMode:
     async def test_disabled_executor_never_claims(self, daemon, monkeypatch):
         executor = TaskExecutor(daemon)

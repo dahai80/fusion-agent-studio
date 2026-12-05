@@ -7,7 +7,10 @@ after tests — only final outputs kept.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import sys
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
@@ -243,9 +246,29 @@ class TestMCPRegistry:
         mcp = MCPRegistry(registry)
         await mcp.register_server(server_url=mcp_http_server)
         assert registry.has("echo")
-        mcp.unregister_server(mcp_http_server)
+        await mcp.unregister_server(mcp_http_server)
         assert not registry.has("echo")
         assert not registry.has("add")
+
+    @pytest.mark.asyncio
+    async def test_register_server_replaces_owned_transport(self, mcp_http_server):
+        registry = ToolRegistry()
+        mcp = MCPRegistry(registry)
+        await mcp.register_server(server_url=mcp_http_server)
+        old_transport = AsyncMock()
+        mcp._transports[mcp_http_server] = old_transport
+        await mcp.register_server(server_url=mcp_http_server)
+        old_transport.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_unregister_server_closes_transport(self, mcp_http_server):
+        registry = ToolRegistry()
+        mcp = MCPRegistry(registry)
+        await mcp.register_server(server_url=mcp_http_server)
+        transport = AsyncMock()
+        mcp._transports[mcp_http_server] = transport
+        await mcp.unregister_server(mcp_http_server)
+        transport.close.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_register_server_no_transport_returns_empty(self):
@@ -304,6 +327,28 @@ for line in sys.stdin:
 
 class TestStdioMCPTransport:
     @pytest.mark.asyncio
+    async def test_stdio_close_kills_server_that_ignores_stdin_eof(self):
+        transport = StdioMCPTransport(command=[sys.executable, "-c", "import time; time.sleep(60)"])
+        proc = await asyncio.create_subprocess_exec(
+            *transport._command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        transport._proc = proc
+        transport._reader = proc.stdout
+        transport._writer = proc.stdin
+        try:
+            started = asyncio.get_running_loop().time()
+            await asyncio.wait_for(transport.close(), timeout=3)
+            assert proc.returncode != 0
+            assert asyncio.get_running_loop().time() - started < 3
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+    @pytest.mark.asyncio
     async def test_stdio_list_tools_and_call(self, tmp_path):
         script = tmp_path / "stdio_mcp_server.py"
         script.write_text(STDIO_SERVER_SCRIPT)
@@ -332,6 +377,11 @@ class TestStdioMCPTransport:
         tool = registry.get("stdio_echo")
         out = await tool.execute(msg="ping")
         assert out == "stdio:ping"
+        proc = tool._transport._proc
+        assert proc.returncode is None
+        await mcp.unregister_server(" ".join([sys.executable, str(script)]))
+        assert await asyncio.wait_for(proc.wait(), timeout=5) == 0
+        assert not registry.has("stdio_echo")
 
 
 # ---------------------------------------------------------------------------
@@ -401,6 +451,7 @@ class TestMcpDispatcher:
         listed = await disp._handle_list_servers({})
         assert mcp_http_server in listed["servers"]
         assert listed["count"] == 1
+        json.dumps(listed)
 
     @pytest.mark.asyncio
     async def test_register_missing_server_returns_empty(self):
@@ -423,6 +474,19 @@ class TestMcpDispatcher:
         out = await disp._handle_unregister_server({"server_url": mcp_http_server})
         assert out["status"] == "ok"
         assert not daemon._runtime.tool_registry.has("echo")
+
+    @pytest.mark.asyncio
+    async def test_unregister_awaits_transport_close(self, mcp_http_server):
+        from agent_runtime.dispatchers.mcp import McpDispatcher
+
+        daemon = _FakeDaemon()
+        disp = McpDispatcher(daemon)
+        await disp._handle_register_server({"server_url": mcp_http_server})
+        transport = AsyncMock()
+        daemon._mcp_registry._transports[mcp_http_server] = transport
+        out = await disp._handle_unregister_server({"server_url": mcp_http_server})
+        assert out["status"] == "ok"
+        transport.close.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_unregister_missing_url_errors(self):

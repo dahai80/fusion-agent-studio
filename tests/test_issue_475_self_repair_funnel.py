@@ -11,7 +11,7 @@ from agent_runtime.llm_gateway import GatewayResponse
 from agent_runtime.permissions import PermissionRule
 from agent_runtime.runtime import AgentRuntime
 from agent_runtime.token_budget import TokenBudget
-from tools.base import BaseTool
+from tools.base import BaseTool, ToolResult
 from tools.registry import ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +35,16 @@ class BoomTool(BaseTool):
 
     async def execute(self, **kwargs) -> str:
         raise RuntimeError("boom")
+
+
+class ErrorPrefixSuccessTool(BaseTool):
+    name = "error_prefix_success"
+    description = "returns a successful typed result with an Error label"
+    parameters = {}
+    readonly = True
+
+    async def execute(self, **kwargs):
+        return ToolResult(success=True, output="Error: harmless label")
 
 
 class ProbeTool(BaseTool):
@@ -168,6 +178,34 @@ class TestIssue475SelfRepairFunnel:
                 tool_results.append(evt.content)
         assert probe.executions == 0
         assert tool_results and "Blocked by budget" in tool_results[0]
+
+
+    @pytest.mark.asyncio
+    async def test_self_repair_typed_success_does_not_trigger_another_retry(self):
+        rt, graph, node, probe = _self_repair_setup()
+        tool = ErrorPrefixSuccessTool()
+        rt.tools.register(tool)
+        rt.permission_engine.add_rule(
+            PermissionRule(action="allow", tool="error_prefix_success")
+        )
+        rt.llm_gateway = _SeqGateway(
+            [
+                _resp([_tool_call("boom_tool")]),
+                _resp([_tool_call("error_prefix_success", call_id="call_2")]),
+                _resp([_tool_call("probe_tool", call_id="call_3")]),
+            ]
+        )
+        node.max_retries = 2
+        ctx = AgentContext()
+        events = []
+        async for event in rt._execute_llm_node(
+            ctx, node, graph, "fake-model", [tool.openai_schema()], ""
+        ):
+            events.append(event)
+        retries = [event for event in events if event.type.value == "retry"]
+        assert len(retries) == 1
+        assert any(event.type.value == "retry_success" for event in events)
+        assert probe.executions == 0
 
 
 class TestIssue475GrepAssert:

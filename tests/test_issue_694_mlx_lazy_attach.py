@@ -79,6 +79,31 @@ async def test_worker_retries_until_attach(tmp_path, monkeypatch):
     assert daemon._gateway_attached() is True
 
 
+async def test_stop_during_health_probe_does_not_enter_retry_sleep(tmp_path, monkeypatch):
+    daemon = _daemon(tmp_path, monkeypatch)
+    entered = asyncio.Event()
+
+    async def probe():
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return False
+
+    monkeypatch.setattr(daemon, "_check_mlx_health", probe)
+    daemon._schedule_mlx_reattach("test")
+    worker = daemon._mlx_reattach_task
+    await asyncio.wait_for(entered.wait(), 1)
+    stopping = asyncio.create_task(daemon.stop())
+    try:
+        done, _ = await asyncio.wait({stopping}, timeout=1)
+        assert stopping in done
+    finally:
+        if not worker.done():
+            worker.cancel()
+        await asyncio.wait_for(stopping, 2)
+
+
 async def test_worker_spawn_is_idempotent(tmp_path, monkeypatch):
     daemon = _daemon(tmp_path, monkeypatch)
 

@@ -108,6 +108,28 @@ async def _rpc_call(
 
 
 class TestDaemonPing:
+    async def test_stop_disconnects_idle_rpc_client(self, socket_path, store_db):
+        server = DaemonServer(
+            socket_path=socket_path, ws_port=0, cluster_port=0, http_port=0, store_path=store_db
+        )
+        await server.start()
+        reader, writer = await asyncio.open_unix_connection(socket_path)
+        stop_task = None
+        try:
+            writer.write(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+            await writer.drain()
+            assert json.loads(await asyncio.wait_for(reader.readline(), 5))["result"]["pong"]
+            stop_task = asyncio.create_task(server.stop())
+            await asyncio.wait_for(asyncio.shield(stop_task), 5)
+            assert await asyncio.wait_for(reader.read(1), 1) == b""
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            if stop_task is None:
+                await server.stop()
+            else:
+                await asyncio.wait_for(stop_task, 5)
+
     @pytest.mark.asyncio
     async def test_ping(self, daemon):
         resp = await _rpc_call(daemon.socket_path, "ping")
