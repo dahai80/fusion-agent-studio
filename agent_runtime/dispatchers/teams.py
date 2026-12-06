@@ -15,6 +15,7 @@
 #
 # Auth: teams.* handlers are NOT in rpc_auth.PRE_AUTH_ALLOWLIST, so they sit
 # at the same protection level as subagent.run (#326 deny-by-default flow).
+import inspect
 import logging
 import os
 
@@ -275,36 +276,49 @@ class TeamsDispatcher(SubDispatcher):
                     parts.append("[output artifact] " + tpl["output_artifact"])
                 return "\n".join(parts)
 
-            members = [
-                TeamMember(
-                    name=str(m_spec.get("name", "") or ""),
-                    role=str(m_spec.get("role", "") or ""),
-                    skills=[str(s) for s in (m_spec.get("skills") or [])],
-                    tool_allowlist=[str(t) for t in (m_spec.get("tool_allowlist") or [])],
-                    permission_mode=str(m_spec.get("permission_mode", "") or "default"),
-                    budget_tokens=int(m_spec.get("budget_tokens", 0) or 50000),
-                    max_concurrency=int(m_spec.get("max_concurrency", 0) or 1),
+            # Issue #858/#862: kernel TeamMember carries max_turns and
+            # auto_compact_window only on kernel releases newer than the
+            # 0.41 PyPI pin. Feature-detect the fields so older pinned
+            # kernels build members unchanged (kernel defaults apply).
+            member_fields = set(inspect.signature(TeamMember).parameters)
+
+            def _member_kwargs(m_spec: dict) -> dict:
+                kwargs = {
+                    "name": str(m_spec.get("name", "") or ""),
+                    "role": str(m_spec.get("role", "") or ""),
+                    "skills": [str(s) for s in (m_spec.get("skills") or [])],
+                    "tool_allowlist": [str(t) for t in (m_spec.get("tool_allowlist") or [])],
+                    "permission_mode": str(m_spec.get("permission_mode", "") or "default"),
+                    "budget_tokens": int(m_spec.get("budget_tokens", 0) or 50000),
+                    "max_concurrency": int(m_spec.get("max_concurrency", 0) or 1),
                     # #778: optional per-member tier hint, validated against
                     # the kernel vocabulary before any kernel call. Empty
                     # string = no hint; TeamRuntime falls back to the
                     # deterministic recommend_tier policy — AS never guesses.
-                    model_tier=str(m_spec.get("model_tier", "") or ""),
+                    "model_tier": str(m_spec.get("model_tier", "") or ""),
                     # per-worker privacy routing: carried verbatim into
                     # spec.metadata["privacy"] by TeamRuntime.run_member;
                     # enforcement happens fail-closed at kernel model resolve
                     # (subagent._enforce_privacy), never at the gateway
-                    privacy=str(m_spec.get("privacy", "") or ""),
+                    "privacy": str(m_spec.get("privacy", "") or ""),
                     # #760: resident per-member brief — pass through verbatim
                     # so TeamRuntime.run_member can inject [member context].
-                    context=_member_context(m_spec),
-                    # Issue #858: per-member LLM turn cap (kernel TeamMember
-                    # field); omitted = kernel default of 20.
-                    max_turns=int(m_spec.get("max_turns", 0) or 0) or 20,
-                    # Issue #862: per-member context-compaction window (kernel
-                    # TeamMember field, passes to SubagentSpec); absent key =
-                    # kernel default (24000), explicit 0 opts out.
-                    auto_compact_window=int(m_spec.get("auto_compact_window", 24000) or 0),
-                )
+                    "context": _member_context(m_spec),
+                }
+                if "max_turns" in member_fields:
+                    # Issue #858: per-member LLM turn cap; omitted = kernel
+                    # default of 20.
+                    kwargs["max_turns"] = int(m_spec.get("max_turns", 0) or 0) or 20
+                if "auto_compact_window" in member_fields:
+                    # Issue #862: per-member context-compaction window; absent
+                    # key = kernel default (24000), explicit 0 opts out.
+                    kwargs["auto_compact_window"] = int(
+                        m_spec.get("auto_compact_window", 24000) or 0
+                    )
+                return kwargs
+
+            members = [
+                TeamMember(**_member_kwargs(m_spec))
                 for m_spec in (raw.get("members") or [])
             ]
             for m in members:
