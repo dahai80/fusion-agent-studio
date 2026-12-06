@@ -1110,14 +1110,14 @@ class TeamsDispatcher(SubDispatcher):
                     )
                     return payload
                 except LeadStoppedError as e:
-                    # Cooperative stop (teams.lead_stop) is a normal exit, not
-                    # an error: log it and release the task cleanly instead of
-                    # leaving an unretrieved-exception warning on the loop.
+                    # Cooperative stop (teams.lead_stop) is a normal exit: log
+                    # it so the record shows a clean stop, then re-raise — the
+                    # awaited task contract (tests) surfaces LeadStoppedError.
                     logger.info(
                         "teams.lead stopped team=%s lead=%s: %s",
                         team_rt.definition.name, lead.lead_id, e,
                     )
-                    return {"status": "stopped", "reason": str(e)}
+                    raise
                 finally:
                     entry["running"] = False
 
