@@ -300,6 +300,10 @@ class TeamsDispatcher(SubDispatcher):
                     # Issue #858: per-member LLM turn cap (kernel TeamMember
                     # field); omitted = kernel default of 20.
                     max_turns=int(m_spec.get("max_turns", 0) or 0) or 20,
+                    # Issue #862: per-member context-compaction window (kernel
+                    # TeamMember field, passes to SubagentSpec); 0 = no
+                    # compaction (legacy behavior).
+                    auto_compact_window=int(m_spec.get("auto_compact_window", 0) or 0),
                 )
                 for m_spec in (raw.get("members") or [])
             ]
