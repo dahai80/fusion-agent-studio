@@ -172,6 +172,9 @@ class TeamLead:
         self.round = 0
         self.n_stalls = 0
         self.replan_count = 0
+        # Issue #860: consecutive rounds where no member ran; "progress"
+        # verdicts on an idle board used to mask these and spin to max_rounds.
+        self.idle_rounds = 0
         self.last_verdict: dict | None = None
         self.running = False
         self.stop_requested = False
@@ -268,9 +271,17 @@ class TeamLead:
                 raise ValueError("depends_on must be a list")
 
     async def progress_verdict_call(self, ledger: dict, last_result: str) -> dict:
+        # Issue #860: names alone made the lead funnel every dispatch to one
+        # member; give the verdict LLM each member's role so next_speaker can
+        # actually match the work to the right specialist. next_speaker stays
+        # a bare name (validated against the roster below), so roles travel
+        # in a separate line.
         roster = ", ".join(m.name for m in self.team_rt.definition.members)
+        roles = "\n".join(
+            f"- {m.name}: {m.role}" for m in self.team_rt.definition.members
+        )
         prompt = PROGRESS_LEDGER_PROMPT.format(
-            roster=roster,
+            roster=roster + "\n\nMember roles (pick next_speaker by role fit):\n" + roles,
             ledger=json.dumps(ledger, ensure_ascii=False),
             board=_board_snapshot(self.team_rt),
             last_result=last_result[:1000] or "(none yet)",
@@ -447,12 +458,30 @@ class TeamLead:
                 member = self.team_rt.definition.member(verdict["next_speaker"])
                 task = self._pick_task(member.name)
                 if task is None:
+                    # Issue #860: nothing dispatched this round. A "progress"
+                    # verdict on an idle board must not mask the stall (it
+                    # decrements n_stalls), so idle rounds count separately
+                    # and force a replan after 3.
+                    self.idle_rounds += 1
                     self.n_stalls += 1
                     self.vlog.append(
                         "stall",
                         self.round,
-                        {"n_stalls": self.n_stalls, "reason": "no dispatchable task"},
+                        {
+                            "n_stalls": self.n_stalls,
+                            "idle_rounds": self.idle_rounds,
+                            "reason": "no dispatchable task",
+                        },
                     )
+                    if self.idle_rounds >= 3:
+                        self.idle_rounds = 0
+                        self.n_stalls = 0
+                        ledger = await self.task_ledger_call(goal, previous=ledger)
+                        self._create_tasks_from_plan(ledger)
+                        self.replan_count = ledger["replan_count"]
+                        self.vlog.append(
+                            "replan", self.round, {"replan_count": self.replan_count}
+                        )
                     self.round += 1
                     continue
                 from fusion_harness.spawn_protocol import SpawnBrief
@@ -469,6 +498,7 @@ class TeamLead:
                     depth=1,
                 )
                 result = await self.team_rt.run_member(member, task.id, brief, self.agent_fn)
+                self.idle_rounds = 0
                 # Kernel run_member appends results but never transitions the
                 # task — closing a completed task is consumer-side judgment.
                 if task.status == "todo":

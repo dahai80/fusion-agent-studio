@@ -371,6 +371,15 @@ def make_studio_agent_fn(runtime):
             privacy=str((spec.metadata or {}).get("privacy", "") or ""),
         )
         report = await runner.run(sspec)
+        # Issue #858: a turn-cap partial run is not a completed task. Surface
+        # it as a raised error (kernel contract: exception → status="failed")
+        # so the lead re-dispatches instead of marking the task done.
+        if getattr(report, "partial", False) and getattr(report, "ok", True):
+            raise RuntimeError(
+                "subagent %s hit its turn cap mid-work (partial report, %s tokens): "
+                "raise the member max_turns or re-dispatch with a continuation brief"
+                % (spec.name, getattr(report, "tokens_used", 0))
+            )
         # Issue #835: a failed subagent run must surface as a raised error,
         # not as a returned summary string. The kernel contract marks an
         # agent_fn exception as status="failed" (error preserved on the
