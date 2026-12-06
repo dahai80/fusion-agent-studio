@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.11 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.12 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/a3/1a/960eed8be06e48f614ea4689c57ae7da477138099b12ef5f08343fcd4815/fusion_agent_studio-0.19.11.tar.gz"
-  sha256 "a14211ecfdbf37fd11f85c95586af7f09825a761cd7ffcdc5b1ed0736f505683"
+  url "https://files.pythonhosted.org/packages/25/43/169037d66d60f378f6231075307cc3f9b6b16725fc96def0f149a994f057/fusion_agent_studio-0.19.12.tar.gz"
+  sha256 "46addf6a8a9780f4c1a1cdb8dc2976f3274f1d8959aea742fed4f1c7a3948e3c"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -57,8 +57,8 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/c4/c1/3b74c030262a1b38b1fee180f80b4007bbc11c9ac12028cb18c7bcecaec9/fastapi-0.165.0-py3-none-any.whl"
-    sha256 "896f48462042bb4f162147eb8fac7e858753dc1f486765709baf105d70e4fc5b"
+    url "https://files.pythonhosted.org/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl"
+    sha256 "152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
@@ -85,16 +85,16 @@ class FusionAgentStudio < Formula
     sha256 "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1"
   end
   resource "idna" do
-    url "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl"
-    sha256 "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+    url "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl"
+    sha256 "387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7"
   end
   resource "multidict" do
     url "https://files.pythonhosted.org/packages/9d/96/1aaad0e5df33f1f5af21775c411349c0234a6edd581ea403bc81919a6eab/multidict-7.2.1-py3-none-any.whl"
     sha256 "08ea94663d9e7c25d14d78222f7aee906c472d4837766bec62477c38f6e419dc"
   end
   resource "opentelemetry-api" do
-    url "https://files.pythonhosted.org/packages/47/20/9cae605f31522831fdda12161c543b011295177d5179dcf48b3f3d89913c/opentelemetry_api-1.45.3-py3-none-any.whl"
-    sha256 "7b9fcabfdfda5167446caa86641f085915fc1eb7ea9cbd23038c861f6a3c02bf"
+    url "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl"
+    sha256 "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
   end
   resource "propcache" do
     url "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl"
