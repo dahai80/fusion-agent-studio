@@ -1,0 +1,53 @@
+# fusion-agent-studio daemon — systemd unit (Linux production deploy)
+#
+# Install:
+#   sudo cp packaging/systemd/fusion-agent-studio.service /etc/systemd/system/
+#   sudo mkdir -p /etc/fusion-agent-studio /opt/fusion-agent-studio
+#   sudo cp packaging/systemd/env.example /etc/fusion-agent-studio/env
+#   sudoedit /etc/fusion-agent-studio/env
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now fusion-agent-studio
+#
+# The daemon serves BOTH surfaces from this one process:
+#   - JSON-RPC 2.0 over UDS ($RUNTIME_DIRECTORY/fusion-studio.sock, 0600 + peer-UID check)
+#   - HTTP REST on :11442 (change via drop-in: ExecAdd --http-port=11443; /health for probes)
+#
+# LLM traffic goes to the fusion-gateway (:11432) — never to fusion-mlx :11434 directly.
+
+[Unit]
+Description=fusion-agent-studio daemon (UDS JSON-RPC + HTTP REST)
+Documentation=https://github.com/dahai80/fusion-agent-studio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=studio
+Group=studio
+EnvironmentFile=/etc/fusion-agent-studio/env
+WorkingDirectory=/opt/fusion-agent-studio
+ExecStart=/opt/fusion-agent-studio/.venv/bin/python -m agent_runtime.daemon_server
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+RuntimeDirectory=fusion-agent-studio
+RuntimeDirectoryMode=0750
+StateDirectory=fusion-agent-studio
+StateDirectoryMode=0750
+
+# Loopback traffic must bypass any system proxy (same pin start.sh applies on macOS)
+Environment=FUSION_SOCKET_DIR=/run/fusion-agent-studio
+Environment=no_proxy=127.0.0.1,localhost,::1
+Environment=NO_PROXY=127.0.0.1,localhost,::1
+
+# Minimal hardening; loosen PrivateTmp only if terminal tools need /tmp interop
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/fusion-agent-studio /var/lib/fusion-agent-studio
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
