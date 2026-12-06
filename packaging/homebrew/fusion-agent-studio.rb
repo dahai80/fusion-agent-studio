@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.12 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.13 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/25/43/169037d66d60f378f6231075307cc3f9b6b16725fc96def0f149a994f057/fusion_agent_studio-0.19.12.tar.gz"
-  sha256 "46addf6a8a9780f4c1a1cdb8dc2976f3274f1d8959aea742fed4f1c7a3948e3c"
+  url "https://files.pythonhosted.org/packages/9e/f5/0b2d56ea7389e8956ed123f636d1173d40f021ff80aa3e1564ad0f417155/fusion_agent_studio-0.19.13.tar.gz"
+  sha256 "0cdebbdd2a98d6c6b1ed487aed05ee2bcfecd18d0f30b50cba3c9ebce2bba244"
   license "Apache-2.0"
 
   depends_on "python@3.12"
