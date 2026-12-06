@@ -301,9 +301,9 @@ class TeamsDispatcher(SubDispatcher):
                     # field); omitted = kernel default of 20.
                     max_turns=int(m_spec.get("max_turns", 0) or 0) or 20,
                     # Issue #862: per-member context-compaction window (kernel
-                    # TeamMember field, passes to SubagentSpec); 0 = no
-                    # compaction (legacy behavior).
-                    auto_compact_window=int(m_spec.get("auto_compact_window", 0) or 0),
+                    # TeamMember field, passes to SubagentSpec); absent key =
+                    # kernel default (24000), explicit 0 opts out.
+                    auto_compact_window=int(m_spec.get("auto_compact_window", 24000) or 0),
                 )
                 for m_spec in (raw.get("members") or [])
             ]
@@ -1076,7 +1076,7 @@ class TeamsDispatcher(SubDispatcher):
     async def _handle_lead_start(self, params: dict) -> dict:
         import asyncio
 
-        from ..team_lead import LeadAlreadyRunningError, TeamLead
+        from ..team_lead import LeadAlreadyRunningError, LeadStoppedError, TeamLead
 
         try:
             team_rt = self._require_team(params)
@@ -1109,6 +1109,15 @@ class TeamsDispatcher(SubDispatcher):
                         "teams.lead finished team=%s lead=%s", team_rt.definition.name, lead.lead_id
                     )
                     return payload
+                except LeadStoppedError as e:
+                    # Cooperative stop (teams.lead_stop) is a normal exit, not
+                    # an error: log it and release the task cleanly instead of
+                    # leaving an unretrieved-exception warning on the loop.
+                    logger.info(
+                        "teams.lead stopped team=%s lead=%s: %s",
+                        team_rt.definition.name, lead.lead_id, e,
+                    )
+                    return {"status": "stopped", "reason": str(e)}
                 finally:
                     entry["running"] = False
 
