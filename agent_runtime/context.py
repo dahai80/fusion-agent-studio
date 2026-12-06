@@ -166,6 +166,11 @@ class AgentContext:
     # during execution, so eval can attribute quality deltas to the asset
     # that fired. Shape: {"memory_hits": [..], "skill_hits": [..]}.
     hit_provenance: dict = field(default_factory=dict)
+    # Issue #866: cumulative per-run spend, updated in add_message from each
+    # message's usage payload. token_usage() recomputes from surviving
+    # messages and collapses after compaction drops history — the cumulative
+    # counter never shrinks, so budgets and run reports reflect real spend.
+    cumulative_usage: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.session_id:
@@ -192,6 +197,20 @@ class AgentContext:
         # token_budget.record_usage always read empty. Both paths now pass usage.
         if usage:
             msg["usage"] = usage
+            # Issue #866: cumulative spend never shrinks (token_usage()
+            # recomputes from surviving messages and collapses after
+            # compaction dropped history).
+            try:
+                cu = self.cumulative_usage
+                cu["prompt_tokens"] = int(cu.get("prompt_tokens", 0)) + int(
+                    usage.get("prompt_tokens", 0) or 0
+                )
+                cu["completion_tokens"] = int(cu.get("completion_tokens", 0)) + int(
+                    usage.get("completion_tokens", 0) or 0
+                )
+                cu["calls"] = int(cu.get("calls", 0)) + 1
+            except (TypeError, ValueError):
+                pass
         # Issue #866: bounded tool-result ingress. A single terminal tool
         # result (benchmark stdout, log dump) can be tens of KB and re-sent
         # on every subsequent LLM call — measured 21k avg prompt/call on an
@@ -273,6 +292,21 @@ class AgentContext:
             return 0.0
         end = self.finished_at or time.time()
         return end - self.started_at
+
+    def token_usage_cumulative(self) -> dict:
+        """Issue #866: real per-run spend — never shrinks on compaction.
+        Falls back to token_usage() when no usage payload was ever seen."""
+        cu = self.cumulative_usage or {}
+        if not cu.get("calls"):
+            return self.token_usage()
+        prompt = int(cu.get("prompt_tokens", 0))
+        completion = int(cu.get("completion_tokens", 0))
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "reasoning_tokens": 0,
+            "total": prompt + completion,
+        }
 
     def token_usage(self) -> dict:
         """Aggregate token usage from all messages."""

@@ -1021,11 +1021,20 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                             return
 
                     if token_budget:
-                        usage = ctx.token_usage()
+                        # Issue #866: budget accounting on the cumulative
+                        # delta. token_usage() recomputes from surviving
+                        # messages (collapses after compaction) and feeding
+                        # the full sum to record_usage() every iteration
+                        # double-counted — both directions broke caps.
+                        cum = ctx.token_usage_cumulative()
+                        last_p, last_c = getattr(ctx, "_budget_recorded", (0, 0))
                         token_budget.record_usage(
-                            usage.get("prompt_tokens", 0),
-                            usage.get("completion_tokens", 0),
-                            reasoning_tokens=usage.get("reasoning_tokens", 0),
+                            max(0, cum.get("prompt_tokens", 0) - last_p),
+                            max(0, cum.get("completion_tokens", 0) - last_c),
+                        )
+                        ctx._budget_recorded = (
+                            cum.get("prompt_tokens", 0),
+                            cum.get("completion_tokens", 0),
                         )
                         # Proactive context pruning at 70% budget
                         if (

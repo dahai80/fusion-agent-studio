@@ -806,7 +806,9 @@ class SubAgentRunner:
             for m in sub_ctx.messages[seeded_count:]
             if isinstance(m, dict) and m.get("role") == "assistant"
         )
-        usage = sub_ctx.token_usage()
+        # Issue #866: report real spend — token_usage() collapses after
+        # compaction dropped history (an 80-turn run reported 23k tokens).
+        usage = sub_ctx.token_usage_cumulative()
         tokens_used = int(usage.get("total", 0))
         report_text = self._extract_report_text(sub_ctx, seeded_count)
         error_text = sub_ctx.error
