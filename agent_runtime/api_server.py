@@ -15,6 +15,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -37,13 +38,25 @@ logger = logging.getLogger(__name__)
 
 def _app_version() -> str:
     # Single source of truth is pyproject; stale hardcoded strings misreport
-    # the running build in health/status payloads.
+    # the running build in health/status payloads. importlib.metadata lags on
+    # editable installs until the next `pip install -e .` after a version
+    # bump (#861), so an in-tree pyproject wins when it is present; installed
+    # (non-editable) deployments carry no pyproject and keep using metadata.
+    installed = ""
     try:
         from importlib.metadata import version
 
-        return version("fusion-agent-studio")
+        installed = version("fusion-agent-studio")
     except Exception:
-        return "unknown"
+        installed = ""
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    if pyproject.exists():
+        match = re.search(
+            r'^version = "([^"]+)"', pyproject.read_text(encoding="utf-8"), re.MULTILINE
+        )
+        if match:
+            return match.group(1)
+    return installed or "unknown"
 
 
 @asynccontextmanager
