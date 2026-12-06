@@ -232,7 +232,7 @@ class McpDispatcher(SubDispatcher):
         for art in plane.list(kind="mcp"):
             if art["origin"] == server_url:
                 plane.unregister("mcp", art["name"])
-        mcp_reg.unregister_server(server_url)
+        await mcp_reg.unregister_server(server_url)
         logger.info("mcp.unregister_server: %s", server_url)
         return {"status": "ok", "unregistered": server_url}
 

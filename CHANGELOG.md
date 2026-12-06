@@ -20,6 +20,11 @@ source_of_truth:
 
 English: user-facing changes per version. The full per-issue history lives in branch commits and GitHub Releases; this file records only behavior changes that require documentation follow-up.
 
+## Unreleased
+
+- breaking: `MCPRegistry.unregister_server` is now `async` — library callers must `await` it; the `mcp.unregister_server` RPC response shape is unchanged. / `MCPRegistry.unregister_server` 改为异步，库调用方需 `await`；RPC 响应形状不变。
+- fix: `daemon.stop()` now disconnects idle UDS peers, suppresses MLX re-attach respawn during shutdown, and drains cron iteration persistence before closing the cron SQLite connection; the E9 `WorkerPool` derives default workspaces from `studio_home()` so `FUSION_AGENT_STUDIO_HOME` redirection is honored. / `daemon.stop()` 关停时断开空闲 UDS 连接、抑制 MLX 重连 worker 在关停期重生，并在关闭 cron SQLite 前等待迭代持久化完成；E9 `WorkerPool` 默认工作区改用 `studio_home()`，尊重 `FUSION_AGENT_STUDIO_HOME`。
+
 ## 0.14.17 (2026-11-07)
 
 - docs: adopt fusion docs-system v1.1 contract (platform x service) — six Tier 0/1 docs, frontmatter on all in-repo markdown, docs CI workflow.

@@ -63,6 +63,7 @@ class TaskExecutor:
     def __init__(self, daemon):
         self._daemon = daemon
         self._task: asyncio.Task | None = None
+        self._children: set[asyncio.Task] = set()
         self._stopping = False
         self._sem = asyncio.Semaphore(executor_concurrency())
 
@@ -89,7 +90,19 @@ class TaskExecutor:
             except (asyncio.CancelledError, Exception):
                 pass
             self._task = None
-        logger.info("TaskExecutor stopped")
+        children = list(self._children)
+        for child in children:
+            child.cancel()
+        if children:
+            await asyncio.gather(*children, return_exceptions=True)
+        self._children.clear()
+        logger.info("TaskExecutor stopped (%d child tasks cancelled)", len(children))
+
+    def _spawn_child(self, task_id: str) -> asyncio.Task:
+        child = asyncio.ensure_future(self._run_one(task_id))
+        self._children.add(child)
+        child.add_done_callback(self._children.discard)
+        return child
 
     @property
     def running(self) -> bool:
@@ -118,7 +131,7 @@ class TaskExecutor:
                 continue
             sleep = _EMPTY_POLL_SLEEP
             await self._sem.acquire()
-            asyncio.ensure_future(self._run_one(task.task_id))
+            self._spawn_child(task.task_id)
 
     # ── single task execution ──
 

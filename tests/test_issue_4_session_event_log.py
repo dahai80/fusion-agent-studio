@@ -20,7 +20,7 @@ from fusion_harness import SessionEventLog
 from agent_runtime.context import AgentEventType
 from agent_runtime.graph import AgentGraph, NodeConfig
 from agent_runtime.runtime import AgentRuntime
-from tools.base import BaseTool
+from tools.base import BaseTool, ToolResult
 from tools.registry import ToolRegistry
 
 
@@ -31,6 +31,15 @@ class ReadTool(BaseTool):
 
     async def execute(self, **kwargs) -> str:
         return "[]"
+
+
+class ErrorPrefixSuccessTool(BaseTool):
+    name = "error_prefix_success"
+    description = "returns successful typed result with an Error label"
+    parameters = {}
+
+    async def execute(self, **kwargs):
+        return ToolResult(success=True, output="Error: harmless label")
 
 
 class MockMLXClient:
@@ -82,6 +91,29 @@ class TestSessionEventLogEndToEnd:
         assert not state.incomplete_tool_calls, state.incomplete_tool_calls
         assert state.completed_tool_calls, "reducer must pair tool_call/tool_result"
         assert state.messages, "user/assistant messages must be replayed"
+
+    async def test_typed_success_session_log_ignores_error_prefix(
+        self, tmp_path: Path, monkeypatch
+    ):
+        monkeypatch.setenv("FUSION_SESSION_EVENT_LOG_DIR", str(tmp_path))
+        registry = ToolRegistry()
+        registry.register(ErrorPrefixSuccessTool())
+        runtime = AgentRuntime(MockMLXClient(), registry)
+        graph = _tool_graph()
+        graph.nodes["t1"].tool_name = "error_prefix_success"
+        async for _ in runtime.execute_graph(graph, "go"):
+            pass
+        files = list(tmp_path.glob("*.jsonl"))
+        assert len(files) == 1
+        import json
+
+        records = [json.loads(line) for line in files[0].read_text().splitlines() if line]
+        tool_results = [
+            record for record in records if record["type"] in ("tool_result", "tool_error")
+        ]
+        assert len(tool_results) == 1
+        assert tool_results[0]["type"] == "tool_result"
+        assert tool_results[0]["payload"]["ok"] is True
 
     async def test_session_log_disabled_writes_no_file(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("FUSION_SESSION_EVENT_LOG_DIR", str(tmp_path))
