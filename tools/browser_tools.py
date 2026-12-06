@@ -60,12 +60,27 @@ _VALID_ACTIONS = [
 ]
 
 
+def _config_reachable() -> bool:
+    # Issue #853: under hardened sandboxes (systemd ProtectHome=true, macOS
+    # TCC) a stat on the home subtree raises PermissionError instead of
+    # returning False — treat any OSError as "browser unavailable" so agent
+    # runs degrade instead of 500ing in create_default_registry().
+    try:
+        return BROWSER_CONFIG_PATH.exists()
+    except OSError:
+        logger.warning(
+            "browser config path unreadable, treating browser as unavailable: %s",
+            BROWSER_CONFIG_PATH,
+        )
+        return False
+
+
 def browser_available() -> bool:
-    return BROWSER_CONFIG_PATH.exists()
+    return _config_reachable()
 
 
 def _load_config() -> tuple[str, str]:
-    if not BROWSER_CONFIG_PATH.exists():
+    if not _config_reachable():
         raise FileNotFoundError(
             f"fusion-browser config not found: {BROWSER_CONFIG_PATH} (issue #234)"
         )
