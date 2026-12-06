@@ -61,6 +61,44 @@ def member_persona_gate(member):
     return PersonaGate({"skills": list(member.skills)})
 
 
+_MODEL_NAME_MAX = 200
+
+
+def _member_models(members) -> dict:
+    """Collect {member name: model} pins from raw member specs."""
+    out: dict[str, str] = {}
+    for m in members:
+        if not isinstance(m, dict):
+            continue
+        model = str(m.get("model", "") or "").strip()
+        if not model:
+            continue
+        if len(model) > _MODEL_NAME_MAX or any(c.isspace() for c in model):
+            raise ValueError("invalid model %r for member %s" % (model[:40], m.get("name")))
+        out[str(m.get("name", "") or "")] = model
+    return out
+
+
+def member_model(team_rt, name: str) -> str:
+    """The model pinned for a member at registration, or "" (gateway default)."""
+    pins = (getattr(team_rt.definition, "metadata", None) or {}).get("member_models") or {}
+    return str(pins.get(name, "") or "") if isinstance(pins, dict) else ""
+
+
+def _pin_model(agent_fn, model: str):
+    """Wrap agent_fn so the spawned subagent runs on the pinned model."""
+    if not model:
+        return agent_fn
+
+    async def _fn(spec, session):
+        md = getattr(spec, "metadata", None)
+        if isinstance(md, dict) and not md.get("model"):
+            md["model"] = model
+        return await agent_fn(spec, session)
+
+    return _fn
+
+
 def teams_state_root() -> str:
     from ..paths import studio_home
 
@@ -283,6 +321,15 @@ class TeamsDispatcher(SubDispatcher):
                     "fanout hard max exceeded: %d members exceeds FANOUT_HARD_MAX=%d"
                     % (count, FANOUT_HARD_MAX)
                 )
+            # Optional per-member model pin (e.g. a factory-ai role bound to
+            # one of the operator's gateway models). The kernel TeamMember has
+            # no model field, so pins ride definition.metadata["member_models"]
+            # and _handle_run_member injects them as spec.metadata["model"],
+            # which the studio agent_fn already honours. Empty = gateway default.
+            metadata = dict(raw.get("metadata") or {})
+            member_models = _member_models(raw.get("members") or [])
+            if member_models:
+                metadata["member_models"] = member_models
             definition = TeamDefinition(
                 name=str(raw.get("name", "") or ""),
                 namespace_key=str(raw.get("namespace_key", "") or raw.get("name", "") or ""),
@@ -290,7 +337,7 @@ class TeamsDispatcher(SubDispatcher):
                 lead_budget_tokens=int(raw.get("lead_budget_tokens", 0) or 200000),
                 playbook=bool(raw.get("playbook", False)),
                 max_depth=int(raw.get("max_depth", 0) or 1),
-                metadata=dict(raw.get("metadata") or {}),
+                metadata=metadata,
             )
         except (TypeError, ValueError) as e:
             return self._error(e)
@@ -450,8 +497,9 @@ class TeamsDispatcher(SubDispatcher):
                         for f in hv.failures
                     )
                     raise ValueError("handoff verification failed: " + detail)
+            model = member_model(team_rt, member.name)
             result = await team_rt.run_member(
-                member, str(params.get("task_id", "") or ""), brief, self._agent_fn()
+                member, str(params.get("task_id", "") or ""), brief, _pin_model(self._agent_fn(), model)
             )
         except Exception as e:
             return self._error(e)
@@ -508,6 +556,7 @@ class TeamsDispatcher(SubDispatcher):
                 "partial": result.status == "capped",
                 "tier": tier,
                 "tier_source": tier_source,
+                "model": model,
             },
         }
 
