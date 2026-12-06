@@ -297,6 +297,9 @@ class TeamsDispatcher(SubDispatcher):
                     # #760: resident per-member brief — pass through verbatim
                     # so TeamRuntime.run_member can inject [member context].
                     context=_member_context(m_spec),
+                    # Issue #858: per-member LLM turn cap (kernel TeamMember
+                    # field); omitted = kernel default of 20.
+                    max_turns=int(m_spec.get("max_turns", 0) or 0) or 20,
                 )
                 for m_spec in (raw.get("members") or [])
             ]
