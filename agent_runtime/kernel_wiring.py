@@ -364,13 +364,25 @@ def make_studio_agent_fn(runtime):
             permission_mode=str(spec.permission_mode or ""),
             max_turns=int(spec.max_turns or 8),
             budget_tokens=int(spec.budget_tokens or 0),
-            # Kernel-carried routing hints: explicit model override and the
+            # Issue #862: member compaction window rides the spec so long
+            # member runs compact accumulated tool results instead of
+            # re-sending the full history on every turn. 0 = no compaction.
+            auto_compact_window=int(getattr(spec, "auto_compact_window", 0) or 0),            # Kernel-carried routing hints: explicit model override and the
             # privacy constraint (biz pipeline). Empty metadata keys = no
             # hint; _resolve_model/_enforce_privacy own the decision.
             model=str((spec.metadata or {}).get("model", "") or ""),
             privacy=str((spec.metadata or {}).get("privacy", "") or ""),
         )
         report = await runner.run(sspec)
+        # Issue #858: a turn-cap partial run is not a completed task. Surface
+        # it as a raised error (kernel contract: exception → status="failed")
+        # so the lead re-dispatches instead of marking the task done.
+        if getattr(report, "partial", False) and getattr(report, "ok", True):
+            raise RuntimeError(
+                "subagent %s hit its turn cap mid-work (partial report, %s tokens): "
+                "raise the member max_turns or re-dispatch with a continuation brief"
+                % (spec.name, getattr(report, "tokens_used", 0))
+            )
         # Issue #835: a failed subagent run must surface as a raised error,
         # not as a returned summary string. The kernel contract marks an
         # agent_fn exception as status="failed" (error preserved on the

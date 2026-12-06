@@ -5016,11 +5016,22 @@ class DaemonServer:
         base_url = _resolve_mlx_base_url()
         api_key = self._attach_mlx_api_key()
         client = FusionMLXClient(base_url=base_url, api_key=api_key)
+        # issue #854: keep the legacy attribute the teams dispatcher's lead loop reads
+        self.mlx_client = client
         self._gateway.set_default_client(client)
         loaded = self._discover_mlx_model_id(api_key)
         if loaded:
             self._gateway._default_model = loaded
             self._gateway.register_default_local(name=loaded, base_url=base_url)
+        # issue #856: teams lead loop sends empty model ids through the client
+        # directly (TeamLead stays zero-model); the resolved daemon default —
+        # including an explicit env override — must live on the client too,
+        # or the gateway resolves its own (possibly unloaded) default.
+        override = os.environ.get("FUSION_AGENT_STUDIO_DEFAULT_MODEL", "")
+        if override:
+            self._gateway._default_model = override
+            logger.info("default model override applied from env: %s", override)
+        client.default_model = self._gateway._default_model
         # issue #470: the gateway path no longer attaches a direct fusion-mlx 11434 fallback client —
         # the gateway owns its own local->cloud overflow policy (fusion-gateway#301),
         # and silent client cloud->local retries bypass the audit surface, so removed.
@@ -5162,6 +5173,8 @@ class DaemonServer:
 
     def _detach_mlx_client(self) -> None:
         self._gateway._default_client = None
+        # issue #854: keep the legacy attribute in sync with the gateway
+        self.mlx_client = None
         logger.info("MLX client detached from gateway")
 
     async def _handle_session_fork(self, params: dict) -> dict:

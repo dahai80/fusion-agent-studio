@@ -63,8 +63,11 @@ class SubAgentSpec:
     skills: list[str] = field(default_factory=list)
     permission_mode: str = ""
     # #428: per-subagent compaction window + reasoning effort.
+    # Issue #862: default window ON — non-team spawns (UI defs, API, kernel
+    # orchestrator) previously ran with no compactor and re-sent their full
+    # history every turn (measured 98.7% of a 1M-token member burn). 0 opts out.
     effort: str = ""
-    auto_compact_window: int = 0
+    auto_compact_window: int = 24000
     # #434: user / project / local memory scope.
     memory_scope: str = ""
     # #424: async-first spawn; background=True stays non-blocking.
@@ -112,7 +115,7 @@ class SubAgentSpec:
             permission_mode=str(data.get("permission_mode", data.get("permissionMode", "")) or ""),
             effort=str(data.get("effort", "") or ""),
             auto_compact_window=int(
-                data.get("auto_compact_window", data.get("autoCompactWindow", 0)) or 0
+                data.get("auto_compact_window", data.get("autoCompactWindow", 24000)) or 0
             ),
             memory_scope=str(data.get("memory_scope", data.get("memory", "")) or ""),
             background=bool(data.get("background", False)),
