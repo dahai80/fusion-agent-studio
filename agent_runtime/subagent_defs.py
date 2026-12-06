@@ -35,7 +35,9 @@ class AgentDefinition:
     max_turns: int = 8
     background: bool = False
     permission_mode: str = ""
-    auto_compact_window: int = 0
+    # Issue #862: default window ON for definitions that omit the key;
+    # explicit 0 still opts out (matches SubAgentSpec semantics).
+    auto_compact_window: int = 24000
     source: str = ""
 
     def to_dict(self) -> dict:
@@ -78,10 +80,10 @@ class AgentDefinition:
             logger.warning("agent definition maxTurns invalid, defaulting to 8")
             max_turns = 8
         try:
-            window = int(pick("autoCompactWindow", "auto_compact_window", default=0))
+            window = int(pick("autoCompactWindow", "auto_compact_window", default=24000))
         except (TypeError, ValueError):
-            logger.warning("agent definition autoCompactWindow invalid, defaulting to 0")
-            window = 0
+            logger.warning("agent definition autoCompactWindow invalid, defaulting to 24000")
+            window = 24000
         memory = str(pick("memory", default="") or "")
         if memory not in MEMORY_SCOPES:
             logger.warning("agent definition memory scope %r unknown, disabling", memory)
