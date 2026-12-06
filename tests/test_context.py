@@ -181,3 +181,28 @@ class TestAgentContext:
         assert len(ctx.events) == 1
         assert ctx.iteration_count == 2
         assert ctx.current_node_id == "n1"
+
+
+def test_add_message_tool_result_cap_truncates():
+    ctx = AgentContext()
+    ctx.tool_result_cap = 8000
+    big = "X" * 30000
+    ctx.add_message("tool", big, tool_call_id="t1")
+    msg = ctx.messages[-1]
+    assert len(msg["content"]) < 8200
+    assert "truncated" in msg["content"]
+    assert msg["content"].startswith("X" * 100)
+
+
+def test_add_message_tool_result_cap_zero_unchanged():
+    ctx = AgentContext()
+    big = "Y" * 30000
+    ctx.add_message("tool", big, tool_call_id="t2")
+    assert len(ctx.messages[-1]["content"]) == 30000
+
+
+def test_add_message_cap_ignores_non_tool_roles():
+    ctx = AgentContext()
+    ctx.tool_result_cap = 100
+    ctx.add_message("user", "Z" * 500)
+    assert len(ctx.messages[-1]["content"]) == 500

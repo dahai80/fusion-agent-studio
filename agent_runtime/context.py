@@ -192,6 +192,22 @@ class AgentContext:
         # token_budget.record_usage always read empty. Both paths now pass usage.
         if usage:
             msg["usage"] = usage
+        # Issue #866: bounded tool-result ingress. A single terminal tool
+        # result (benchmark stdout, log dump) can be tens of KB and re-sent
+        # on every subsequent LLM call — measured 21k avg prompt/call on an
+        # 80-turn member run (1.7M tokens total). Contexts may opt in via
+        # the tool_result_cap attribute (chars); 0/absent = unchanged.
+        cap = int(getattr(self, "tool_result_cap", 0) or 0)
+        if role == "tool" and cap > 0 and len(content) > cap:
+            head = int(cap * 0.7)
+            tail = cap - head
+            dropped = len(content) - cap
+            content = (
+                content[:head]
+                + "\n...[tool result truncated: %d chars dropped; re-read narrowly if needed]...\n" % dropped
+                + (content[-tail:] if tail > 0 else "")
+            )
+        msg["content"] = content
         self.messages.append(msg)
         # #4 (fusion-harness): durable session event log — message and
         # tool_result/tool_error events ride the single add_message
