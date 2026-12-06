@@ -111,7 +111,7 @@ def classify_error(e: Exception) -> str:
         return "member_unknown" if "member" in text.lower() else "invocation_not_allowed"
     if name in ("TeamStateError", "SpawnBriefError"):
         return "invocation_not_allowed"
-    if name == "LeadBudgetError":
+    if name in ("LeadBudgetError", "MemberBudgetExhausted"):
         return "budget_exhausted"
     if name == "LeadError":
         return "lead_not_running"

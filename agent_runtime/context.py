@@ -196,10 +196,11 @@ class AgentContext:
         # not accept usage, so streaming/non-streaming
         # token_budget.record_usage always read empty. Both paths now pass usage.
         if usage:
-            msg["usage"] = usage
             # Issue #866: cumulative spend never shrinks (token_usage()
             # recomputes from surviving messages and collapses after
-            # compaction dropped history).
+            # compaction dropped history). A malformed payload is dropped
+            # entirely — token_usage() sums msg["usage"] with plain + and a
+            # string value would crash every later aggregation.
             try:
                 cu = self.cumulative_usage
                 cu["prompt_tokens"] = int(cu.get("prompt_tokens", 0)) + int(
@@ -209,8 +210,9 @@ class AgentContext:
                     usage.get("completion_tokens", 0) or 0
                 )
                 cu["calls"] = int(cu.get("calls", 0)) + 1
+                msg["usage"] = usage
             except (TypeError, ValueError):
-                pass
+                logger.warning("dropping malformed usage payload: %r", usage)
         # Issue #866: bounded tool-result ingress. A single terminal tool
         # result (benchmark stdout, log dump) can be tens of KB and re-sent
         # on every subsequent LLM call — measured 21k avg prompt/call on an
