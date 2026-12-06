@@ -209,6 +209,7 @@ class FusionMLXClient:
         base_url: str = "",
         api_key: str | None = None,
         timeout: float | None = None,
+        default_model: str = "",
     ):
         # #753: default endpoint resolved via default_base_url() at call time
         # (single source, import-time freeze removed).
@@ -217,6 +218,11 @@ class FusionMLXClient:
         if not base_url.rstrip("/").endswith("/v1"):
             base_url = base_url.rstrip("/") + "/v1"
         self.base_url = base_url.rstrip("/")
+        # issue #856: model used when a caller passes an empty model id — on the
+        # gateway path an empty model makes the gateway resolve its own default,
+        # which can 404; the daemon's resolved default (incl. the env override)
+        # must win instead.
+        self.default_model = default_model
         # #509: key resolution is consolidated into fusion_core.config client_key()
         # (FUSION_CLIENT_KEY > deprecated alias warning > dev anonymous fallback
         # "local", prod fail-fast).
@@ -269,6 +275,9 @@ class FusionMLXClient:
         Returns:
             LLMResponse with content, tool_calls, and usage.
         """
+        # issue #856: empty model resolves to the client default (gateway path).
+        if not model:
+            model = self.default_model or model
         payload = {
             "model": model,
             "messages": messages,
@@ -418,6 +427,9 @@ class FusionMLXClient:
 
         Yields StreamChunk objects as tokens arrive.
         """
+        # issue #856: empty model resolves to the client default (gateway path).
+        if not model:
+            model = self.default_model or model
         payload = {
             "model": model,
             "messages": messages,

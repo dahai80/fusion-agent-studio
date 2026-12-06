@@ -932,7 +932,13 @@ class TeamsDispatcher(SubDispatcher):
                     "lifecycle": v.lifecycle,
                     "members": [m.name for m in v.definition.members],
                 }
-                for k, v in sorted(self._registry().items())
+                # issue #855: registry also holds lead entries under tuple
+                # keys ("lead", name); filter them out before sorting so the
+                # two key shapes never get compared (and dict entries never
+                # reach the .lifecycle read below).
+                for k, v in sorted(
+                    (i for i in self._registry().items() if isinstance(i[0], str))
+                )
             ],
         }
 
