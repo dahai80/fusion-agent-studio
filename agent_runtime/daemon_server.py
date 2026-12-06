@@ -321,7 +321,9 @@ class DaemonServer:
         self._code_tasks_ttl = _envint("FUSION_CODE_TASK_TTL", 3600)
         self._code_tasks_max = _envint("FUSION_CODE_TASK_MAX", 1000)
         self._server: asyncio.Server | None = None
+        self._uds_writers: set[asyncio.StreamWriter] = set()
         self._running = False
+        self._stopping = False
         # #665: why the daemon stopped — signal:15 / requested_stop /
         # internal_error / unknown. Logged in stop() so silent graceful
         # exits under the supervisor are attributable.
@@ -742,6 +744,7 @@ class DaemonServer:
         # E7: validate on every start path (run_forever also calls it; the
         # WS default-on degrade must apply when embedders call start() directly).
         self._validate_config()
+        self._stopping = False
         # E7: WS default-on (D-1 token auth NOT relaxed) — no FUSION_WS_TOKEN
         # degrades to off with a warning, daemon still starts. Resolved once
         # here into instance state so daemon.status reflects the real surface.
@@ -1102,6 +1105,11 @@ class DaemonServer:
 
     async def stop(self) -> None:
         self._running = False
+        # Review finding: an in-flight RPC dispatched between the owned-task
+        # snapshot below and server close could respawn the MLX re-attach
+        # worker after the drain, escaping stop() ownership. Gate all respawn
+        # paths for the rest of shutdown; start() clears the flag.
+        self._stopping = True
         for task in self._active_executions.values():
             if not task.done():
                 task.cancel()
@@ -1122,11 +1130,31 @@ class DaemonServer:
                         "E-15 drain timed out after 10s, %d executions still running",
                         sum(1 for t in pending if not t.done()),
                     )
+        owned_tasks = []
+        for task_attr in (
+            "_wakeup_eval_task",
+            "_mlx_reattach_task",
+            "_cluster_task",
+            "_shell_registry_task",
+            "_http_task",
+        ):
+            task = getattr(self, task_attr, None)
+            if task is not None and not task.done():
+                task.cancel()
+                owned_tasks.append(task)
+                logger.info("daemon background task cancelled: %s", task_attr)
+            setattr(self, task_attr, None)
+        if owned_tasks:
+            await asyncio.gather(*owned_tasks, return_exceptions=True)
+        mcp_registry = getattr(self, "_mcp_registry", None)
+        if mcp_registry is not None:
+            await mcp_registry.close()
+            logger.info("MCP registry closed during daemon shutdown")
         if getattr(self, "_persona_watcher", None) is not None:
             self._persona_watcher.stop()
             self._persona_watcher = None
         if hasattr(self, "_cron_manager") and self._cron_manager:
-            self._cron_manager.close()
+            await self._cron_manager.aclose()
         if getattr(self, "_inbox_consumer", None) is not None:
             await self._inbox_consumer.stop()
             self._inbox_consumer = None
@@ -1137,6 +1165,8 @@ class DaemonServer:
             await self._vector_strategy.close()
         if self._server:
             self._server.close()
+            for writer in tuple(self._uds_writers):
+                writer.close()
             await self._server.wait_closed()
         if self._ws_server:
             self._ws_server.close()
@@ -1282,6 +1312,7 @@ class DaemonServer:
         from .loopback import set_transport_trust
 
         set_transport_trust("uds")
+        self._uds_writers.add(writer)
         buf = b""
 
         try:
@@ -1314,6 +1345,7 @@ class DaemonServer:
         except Exception as e:
             logger.error("Client handler error: %s", e)
         finally:
+            self._uds_writers.discard(writer)
             writer.close()
             await writer.wait_closed()
             logger.info("Client disconnected: %s", peer)
@@ -4653,6 +4685,9 @@ class DaemonServer:
         # health check + attach with backoff until the gateway is attached.
         if not self._mlx_attach_enabled:
             return
+        if self._stopping:
+            logger.info("MLX re-attach respawn suppressed during shutdown (reason=%s)", reason)
+            return
         task = self._mlx_reattach_task
         if task is not None and not task.done():
             return
@@ -4666,7 +4701,11 @@ class DaemonServer:
             if self._gateway_attached() or not self._mlx_attach_enabled:
                 return
             rounds += 1
-            if await self._check_mlx_health():
+            healthy = await self._check_mlx_health()
+            if asyncio.current_task().cancelling():
+                logger.info("MLX reattach cancelled during health probe")
+                raise asyncio.CancelledError
+            if healthy:
                 try:
                     self._attach_mlx_client()
                     logger.info("#694: MLX client attached after retry (rounds=%d)", rounds)

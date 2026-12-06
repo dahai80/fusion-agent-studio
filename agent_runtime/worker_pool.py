@@ -19,6 +19,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .paths import studio_home
+
 logger = logging.getLogger(__name__)
 
 
@@ -66,7 +68,7 @@ class WorkerPool:
         logger.info("worker pool created size=%d root=%s", size, self.workspace_root or "default")
 
     def _workspace(self, worker_id: str) -> Path:
-        root = self.workspace_root or (Path.home() / ".fusion-agent-studio" / "workers")
+        root = self.workspace_root or (studio_home() / "workers")
         ws = root / worker_id
         ws.mkdir(parents=True, exist_ok=True)
         return ws

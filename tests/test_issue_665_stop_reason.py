@@ -27,6 +27,63 @@ def daemon(tmp_path):
 
 
 class TestStopReasonLogging:
+    async def test_stop_cancels_owned_background_tasks(self, daemon):
+        async def pending_worker():
+            await asyncio.Event().wait()
+
+        task_names = (
+            "_wakeup_eval_task",
+            "_mlx_reattach_task",
+            "_cluster_task",
+            "_shell_registry_task",
+            "_http_task",
+        )
+        tasks = [asyncio.create_task(pending_worker()) for _ in task_names]
+        for name, task in zip(task_names, tasks, strict=True):
+            setattr(daemon, name, task)
+
+        await daemon.stop()
+
+        assert all(task.cancelled() for task in tasks)
+        assert not [
+            task for task in asyncio.all_tasks() if task is not asyncio.current_task()
+        ]
+
+    async def test_stop_blocks_reattach_respawn_during_shutdown(self, daemon):
+        # In-flight RPCs run between stop()'s owned-task snapshot and server
+        # close; a re-attach scheduled there used to escape stop() ownership.
+        class _RespawningRegistry:
+            async def close(self):
+                await daemon._ensure_mlx_attached()
+
+        async def down():
+            return False
+
+        daemon._check_mlx_health = down
+        daemon._mcp_registry = _RespawningRegistry()
+
+        await daemon.stop()
+
+        assert daemon._mlx_reattach_task is None
+        assert not [
+            task for task in asyncio.all_tasks() if task is not asyncio.current_task()
+        ]
+
+    async def test_stop_closes_registered_mcp_transports(self, daemon):
+        from unittest.mock import AsyncMock
+
+        from tools import ToolRegistry
+        from tools.mcp_tool import MCPRegistry
+
+        mcp = MCPRegistry(ToolRegistry())
+        transport = AsyncMock()
+        mcp._transports["stdio:test"] = transport
+        daemon._mcp_registry = mcp
+
+        await daemon.stop()
+
+        transport.close.assert_awaited_once()
+
     async def test_stop_logs_reason_default_unknown(self, daemon, caplog):
         with caplog.at_level(logging.INFO, logger="agent_runtime.daemon_server"):
             await daemon.stop()

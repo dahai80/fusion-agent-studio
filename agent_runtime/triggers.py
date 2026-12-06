@@ -945,8 +945,17 @@ class CronManager:
         else:
             exe.status = "no_handler"
         exe.finished_at = time.time()
+        commit = asyncio.create_task(self._finish_iteration(job, exe, result))
+        try:
+            await asyncio.shield(commit)
+        except asyncio.CancelledError:
+            logger.info("Draining cron persistence for job %s", job.id)
+            await commit
+            raise
+
+    async def _finish_iteration(self, job: CronJob, exe: CronExecution, result: Any) -> None:
         await asyncio.to_thread(self._save_execution, exe)
-        job.last_run = now
+        job.last_run = exe.started_at
         if job.one_shot:
             logger.info("One-shot cron job %s fired and auto-unregistered", job.id)
             self._jobs.pop(job.id, None)
@@ -1098,3 +1107,13 @@ class CronManager:
         if self._conn:
             self._conn.close()
             self._conn = None
+
+    async def aclose(self) -> None:
+        self._running = False
+        task = self._task
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            self._task = None
+        self.close()
+        logger.info("CronManager async close complete")

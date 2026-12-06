@@ -35,6 +35,13 @@ from .json_schema import JsonSchemaValidator
 from .variable_manager import VariableManager
 
 
+def _tool_result_is_error(result: Any) -> bool:
+    success = getattr(result, "success", None)
+    if type(success) is bool:
+        return not success
+    return str(result).startswith("Error:")
+
+
 def _llm_call_timeout() -> float:
     # #617: per-call wall clock for llm_gateway.chat. Hard-coded 120s killed
     # seat agents generating long documents on a local ~20 tok/s model.
@@ -734,7 +741,7 @@ class _NodeExecutorsMixin:
                     if is_error:
                         # #623: repeated identical failures get a fallback hint.
                         result_str = self._escalate_repeat_tool_error(ctx, fn, result_str)
-                    ctx.add_message("tool", result_str, tool_call_id=tcid)
+                    ctx.add_message("tool", result_str, tool_call_id=tcid, is_error=is_error)
                     ctx.messages[-1]["_node_id"] = node.label
                     post_event = "POST_TOOL_USE_FAILURE" if is_error else "POST_TOOL_USE"
                     await self._fire_tool_hooks(post_event, fn, fa, result_str)
@@ -1086,16 +1093,17 @@ class _NodeExecutorsMixin:
                         )
                         continue
 
-                    if isinstance(result, str) and result.startswith("Error:"):
+                    is_tool_error = _tool_result_is_error(result)
+                    if is_tool_error:
                         # #623: repeated identical failures get a fallback hint.
-                        result = self._escalate_repeat_tool_error(ctx, func_name, result)
-                    ctx.add_message("tool", result, tool_call_id=tc.get("id", ""))
+                        result = self._escalate_repeat_tool_error(ctx, func_name, str(result))
+                    ctx.add_message(
+                        "tool", result, tool_call_id=tc.get("id", ""), is_error=is_tool_error
+                    )
                     ctx.messages[-1]["_node_id"] = node.label
 
                     post_event = (
-                        "POST_TOOL_USE_FAILURE"
-                        if str(result).startswith("Error:")
-                        else "POST_TOOL_USE"
+                        "POST_TOOL_USE_FAILURE" if is_tool_error else "POST_TOOL_USE"
                     )
                     await self._fire_tool_hooks(post_event, func_name, func_args, str(result))
 
@@ -1106,7 +1114,7 @@ class _NodeExecutorsMixin:
                         node_id=node.label,
                     )
 
-                    if str(result).startswith("Error:"):
+                    if is_tool_error:
                         tool_errors.append(f"{func_name}: {result}")
 
             # Audit L-2: stop_on_tool_error on the LLM function-call path. The direct tool
@@ -1428,14 +1436,17 @@ class _NodeExecutorsMixin:
                         except Exception as e:
                             r = f"Error: {e}"
 
-                        ctx.add_message("tool", str(r), tool_call_id=tc.get("id", ""))
+                        retry_result_is_error = _tool_result_is_error(r)
+                        ctx.add_message(
+                            "tool", str(r), tool_call_id=tc.get("id", ""), is_error=retry_result_is_error
+                        )
                         yield AgentEvent(
                             type=AgentEventType.TOOL_RESULT,
                             content=str(r),
                             name=fn,
                             node_id=node.label,
                         )
-                        if str(r).startswith("Error:"):
+                        if retry_result_is_error:
                             tool_errors.append(f"{fn}: {r}")
 
                     if not tool_errors:
@@ -1531,7 +1542,7 @@ class _NodeExecutorsMixin:
         except Exception as e:
             result = f"Error: {e}"
         result_str = str(result)
-        is_error = result_str.startswith("Error:")
+        is_error = _tool_result_is_error(result)
         if is_error:
             logger.warning(
                 "parallel tool error tool=%s node=%s err=%s",
@@ -1761,7 +1772,12 @@ class _NodeExecutorsMixin:
         except Exception as e:
             result = f"Error: {e}"
 
-        ctx.add_message("tool", str(result), tool_call_id=f"tool_{node.tool_name}")
+        ctx.add_message(
+            "tool",
+            str(result),
+            tool_call_id=f"tool_{node.tool_name}",
+            is_error=_tool_result_is_error(result),
+        )
         ctx.messages[-1]["_node_id"] = node.label
 
         yield AgentEvent(
@@ -1779,9 +1795,9 @@ class _NodeExecutorsMixin:
         # output_mapping — so a downstream gate can't misread a stray value
         # (e.g. missing key -> None -> "false" -> wrong branch). Default off
         # keeps existing error-as-result behavior for graphs that handle it.
-        is_tool_error = False
-        error_detail = ""
-        if isinstance(result, str):
+        is_tool_error = _tool_result_is_error(result)
+        error_detail = str(result) if is_tool_error else ""
+        if not is_tool_error and isinstance(result, str):
             if result.startswith("Error:"):
                 is_tool_error = True
                 error_detail = result

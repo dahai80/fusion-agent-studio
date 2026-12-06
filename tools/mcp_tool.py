@@ -13,6 +13,7 @@ Also discovers MCP resources (resources/list) and prompts (prompts/list).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -191,13 +192,37 @@ class StdioMCPTransport(MCPTransport):
         return resp.get("result", {}).get("prompts", [])
 
     async def close(self) -> None:
-        if self._proc is not None and self._proc.returncode is None:
+        proc = self._proc
+        writer = self._writer
+        self._proc = None
+        self._reader = None
+        self._writer = None
+        if proc is None:
+            return
+        if writer is not None:
             try:
-                self._writer.close()
-                await self._proc.wait()
+                writer.close()
             except Exception as e:
-                logger.warning("stdio MCP transport close error: %s", e)
-            self._proc = None
+                logger.warning("stdio MCP stdin close error: %s", e)
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=1)
+            except TimeoutError:
+                logger.warning("stdio MCP server did not exit after stdin close; terminating")
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=1)
+                except TimeoutError:
+                    logger.warning("stdio MCP server did not terminate; killing")
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+        await proc.wait()
+        logger.info("stdio MCP transport closed: pid=%s returncode=%s", proc.pid, proc.returncode)
 
 
 class SSEMCPTransport(MCPTransport):
@@ -439,6 +464,7 @@ class MCPRegistry:
     def __init__(self, tool_registry: Any):
         self._registry = tool_registry
         self._servers: dict[str, dict] = {}
+        self._transports: dict[str, MCPTransport] = {}
 
     async def register_server(
         self,
@@ -468,6 +494,10 @@ class MCPRegistry:
             from agent_runtime.protocol_plane import read_extensions
 
             tools_list = await transport.list_tools()
+            key = server_url or (sse_url or "") or " ".join(stdio_cmd or [])
+            if key in self._transports:
+                logger.info("Replacing MCP server registration: %s", key)
+                await self.unregister_server(key)
             tool_extensions: dict[str, dict] = {}
             for t in tools_list:
                 name = t.get("name", "")
@@ -495,6 +525,7 @@ class MCPRegistry:
                 "extensions": tool_extensions,
                 "transport": "stdio" if stdio_cmd else ("sse" if sse_url else "http"),
             }
+            self._transports[key] = transport
         except Exception as e:
             logger.error("MCP server discovery failed: %s", e)
             await transport.close()
@@ -518,17 +549,25 @@ class MCPRegistry:
             return HTTPMCPTransport(server_url=server_url, headers=headers)
         return None
 
-    def unregister_server(self, server_url: str) -> None:
-        """Remove all tools from a specific MCP server."""
+    async def close(self) -> None:
+        for server_url in set(self._servers) | set(self._transports):
+            await self.unregister_server(server_url)
+        logger.info("MCP registry closed")
+
+    async def unregister_server(self, server_url: str) -> None:
         server_info = self._servers.pop(server_url, None)
-        if not server_info:
+        transport = self._transports.pop(server_url, None)
+        if not server_info and transport is None:
             return
-        for tool_name in server_info.get("tools", []):
+        for tool_name in (server_info or {}).get("tools", []):
             try:
                 self._registry.unregister(tool_name)
                 logger.info("Unregistered MCP tool: %s", tool_name)
             except Exception as e:
                 logger.warning("Failed to unregister MCP tool %s: %s", tool_name, e)
+        if transport is not None:
+            await transport.close()
+            logger.info("MCP server transport closed: %s", server_url)
 
     def list_servers(self) -> dict[str, list[str]]:
         """Return mapping of server keys to their registered tool names."""

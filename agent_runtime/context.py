@@ -178,6 +178,7 @@ class AgentContext:
         tool_calls: list | None = None,
         tool_call_id: str = "",
         usage: dict | None = None,
+        is_error: bool | None = None,
     ) -> None:
         msg = {"role": role, "content": content}
         if tool_calls:
@@ -199,9 +200,12 @@ class AgentContext:
         if _selog is not None:
             try:
                 if role == "tool":
-                    _ok = not str(content).startswith(
-                        ("Error:", "Blocked by", "SafetyGateway blocked")
-                    )
+                    if is_error is None:
+                        _ok = not str(content).startswith(
+                            ("Error:", "Blocked by", "SafetyGateway blocked")
+                        )
+                    else:
+                        _ok = not is_error
                     _selog.append(
                         "tool_result" if _ok else "tool_error",
                         {

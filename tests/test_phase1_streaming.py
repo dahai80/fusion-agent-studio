@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from agent_runtime.context import AgentEventType
@@ -300,7 +302,7 @@ class TestMCPTool:
     def test_mcp_registry_unregister_nonexistent(self):
         registry = ToolRegistry()
         mcp = MCPRegistry(registry)
-        mcp.unregister_server("http://localhost:9999")
+        asyncio.run(mcp.unregister_server("http://localhost:9999"))
 
 
 class TestEventTypes:
