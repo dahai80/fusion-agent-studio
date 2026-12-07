@@ -23,6 +23,33 @@ from .base import SubDispatcher
 
 logger = logging.getLogger(__name__)
 
+
+def member_environment_facts() -> str:
+    """Issue #866 follow-up: deterministic per-dispatch environment block.
+    Members alternate between sandboxed dispatches (session workdir mounted
+    at /workspace) and local dispatches (no /workspace on the host); after
+    compaction the working convention is lost and the member burns its
+    budget re-probing the environment (measured: a 410k-token attempt died
+    on exactly that loop). No model involvement — resolved at dispatch.
+    """
+    try:
+        from tools.file_tools import workspace_root
+
+        root = str(workspace_root())
+    except Exception:
+        from pathlib import Path
+
+        root = str(Path.home() / ".fusion-agent-studio" / "workspaces")
+    return (
+        "[environment facts] Terminal and file tools run either in a sandbox "
+        "(the session workdir is mounted at /workspace) or directly on the "
+        f"host, where /workspace does not exist — the same content is at "
+        f"{root}. If a /workspace path fails, switch to the absolute host "
+        "path above; never probe the environment (uname/ip/route/sysctl are "
+        "forbidden — every failed probe burns budget). Use absolute paths "
+        "from NOTES.md verbatim; re-read narrowly, do not re-derive."
+    )
+
 # #781: kernel message types that surface as actionable inbox cards
 # (web-shell#177 R3). shutdown_response is a reply type, not a card.
 TYPED_INBOX_TYPES = ("plan_approval", "shutdown_request", "destructive_gate")
@@ -289,7 +316,9 @@ class TeamsDispatcher(SubDispatcher):
                 ctx = str(m.get("context", "") or "")
                 ref = str(m.get("role_template", "") or "")
                 if not ref:
-                    return ctx
+                    # Issue #866 follow-up: environment facts ride every
+                    # member context, template or not.
+                    return ctx + ("\n" + member_environment_facts() if ctx else member_environment_facts())
                 tpl = templates.get(ref)
                 if tpl is None:
                     raise ValueError(
@@ -300,6 +329,7 @@ class TeamsDispatcher(SubDispatcher):
                     parts.append("[role contract] " + tpl["prompt_contract"])
                 if tpl["output_artifact"]:
                     parts.append("[output artifact] " + tpl["output_artifact"])
+                parts.append(member_environment_facts())
                 return "\n".join(parts)
 
             # Issue #858/#862: kernel TeamMember carries max_turns and

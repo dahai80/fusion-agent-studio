@@ -1026,15 +1026,22 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                         # messages (collapses after compaction) and feeding
                         # the full sum to record_usage() every iteration
                         # double-counted — both directions broke caps.
+                        # Issue #863 item 2: the cached delta rides along so
+                        # record_usage can meter the uncached remainder only.
                         cum = ctx.token_usage_cumulative()
-                        last_p, last_c = getattr(ctx, "_budget_recorded", (0, 0))
+                        recorded = getattr(ctx, "_budget_recorded", (0, 0, 0))
+                        if len(recorded) == 2:
+                            recorded = (recorded[0], recorded[1], 0)
+                        last_p, last_c, last_k = recorded
                         token_budget.record_usage(
                             max(0, cum.get("prompt_tokens", 0) - last_p),
                             max(0, cum.get("completion_tokens", 0) - last_c),
+                            cached_tokens=max(0, cum.get("cached_tokens", 0) - last_k),
                         )
                         ctx._budget_recorded = (
                             cum.get("prompt_tokens", 0),
                             cum.get("completion_tokens", 0),
+                            cum.get("cached_tokens", 0),
                         )
                         # Proactive context pruning at 70% budget
                         if (

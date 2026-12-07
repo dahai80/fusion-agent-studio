@@ -209,6 +209,15 @@ class AgentContext:
                 cu["completion_tokens"] = int(cu.get("completion_tokens", 0)) + int(
                     usage.get("completion_tokens", 0) or 0
                 )
+                # Issue #863 item 2: track cached prompt tokens so budgets
+                # meter the uncached remainder (provider prefix cache).
+                det = usage.get("prompt_tokens_details")
+                cached = (
+                    int(det.get("cached_tokens", 0) or 0)
+                    if isinstance(det, dict)
+                    else int(usage.get("cached_tokens", 0) or 0)
+                )
+                cu["cached_tokens"] = int(cu.get("cached_tokens", 0)) + cached
                 cu["calls"] = int(cu.get("calls", 0)) + 1
                 msg["usage"] = usage
             except (TypeError, ValueError):
@@ -307,6 +316,7 @@ class AgentContext:
             "prompt_tokens": prompt,
             "completion_tokens": completion,
             "reasoning_tokens": 0,
+            "cached_tokens": int(cu.get("cached_tokens", 0)),
             "total": prompt + completion,
         }
 

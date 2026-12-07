@@ -176,6 +176,14 @@ class TeamLead:
         # Issue #860: consecutive rounds where no member ran; "progress"
         # verdicts on an idle board used to mask these and spin to max_rounds.
         self.idle_rounds = 0
+        # Issue #866 follow-up: consecutive non-completed member dispatches.
+        # A member that fails/caps without progress used to be re-dispatched
+        # immediately — a zero-progress attempt burned 410k tokens and the
+        # lead re-dispatched within seconds. Three consecutive non-completed
+        # dispatches = structural failure: stop the lead visibly instead of
+        # burning a 4th. Completed dispatches reset the counter (an
+        # interleaved completion proves the loop still makes progress).
+        self.failed_dispatches = 0
         self.last_verdict: dict | None = None
         self.running = False
         self.stop_requested = False
@@ -506,6 +514,54 @@ class TeamLead:
                     self.team_rt.transition_task(task.id, "in_progress")
                 if result.status == "completed":
                     self.team_rt.transition_task(task.id, "done")
+                    self.failed_dispatches = 0
+                else:
+                    # Issue #866 follow-up: fail visibly, stop structurally.
+                    self.failed_dispatches += 1
+                    # Return the task to the pick pool (in_progress -> todo,
+                    # harness transition added for this case) — a wedged
+                    # in_progress task forced the lead into replan-duplicate
+                    # loops (observed t12/t13/t14 ballooning).
+                    try:
+                        self.team_rt.transition_task(
+                            task.id,
+                            "todo",
+                            reason="member dispatch %s: %s"
+                            % (result.status, str(result.error or "")[:120]),
+                        )
+                    except Exception as e:
+                        logger.warning("task requeue failed task=%s: %s", task.id, e)
+                    self.vlog.append(
+                        "dispatch_failed",
+                        self.round,
+                        {
+                            "member": member.name,
+                            "status": str(result.status),
+                            "consecutive": self.failed_dispatches,
+                        },
+                    )
+                    logger.warning(
+                        "lead dispatch failed team=%s member=%s status=%s consecutive=%d",
+                        getattr(self.team_rt.definition, "name", ""),
+                        member.name,
+                        result.status,
+                        self.failed_dispatches,
+                    )
+                    if self.failed_dispatches >= 3:
+                        self._block_board(
+                            "lead circuit breaker: %d consecutive failed dispatches"
+                            % self.failed_dispatches
+                        )
+                        raise LeadError(
+                            "lead circuit breaker: %d consecutive failed dispatches "
+                            "(last: member=%s status=%s error=%s)"
+                            % (
+                                self.failed_dispatches,
+                                member.name,
+                                result.status,
+                                str(result.error or result.summary or "")[:200],
+                            )
+                        )
                 last_result = str(result.summary or result.error or "")
                 self.round += 1
                 # Issue #864: stop_requested is honored at the top of the loop,

@@ -31,6 +31,11 @@ class TokenBudget:
     day_key: str = ""
     graph_max_tokens: int = 0
     graph_spent_tokens: dict[str, int] = field(default_factory=dict)
+    # Issue #863 item 2: cached prompt tokens ride the provider prefix cache
+    # and are billed at a fraction of full price. Caps meter the uncached
+    # remainder: spent_tokens = prompt + completion - cached. The raw
+    # prompt/completion counters stay unmodified for reporting.
+    cached_tokens: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -39,6 +44,7 @@ class TokenBudget:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "reasoning_tokens": self.reasoning_tokens,
+            "cached_tokens": self.cached_tokens,
             "pricing": self.pricing,
             "day_max_tokens": self.day_max_tokens,
             "day_spent_tokens": self.day_spent_tokens,
@@ -55,6 +61,7 @@ class TokenBudget:
             prompt_tokens=data.get("prompt_tokens", 0),
             completion_tokens=data.get("completion_tokens", 0),
             reasoning_tokens=data.get("reasoning_tokens", 0),
+            cached_tokens=data.get("cached_tokens", 0),
             pricing=data.get("pricing", dict(_DEFAULT_PRICING)),
             day_max_tokens=data.get("day_max_tokens", 0),
             day_spent_tokens=data.get("day_spent_tokens", 0),
@@ -93,21 +100,28 @@ class TokenBudget:
         completion_tokens: int,
         graph_id: str = "",
         reasoning_tokens: int = 0,
+        cached_tokens: int = 0,
     ) -> None:
-        total = int(prompt_tokens or 0) + int(completion_tokens or 0)
-        self.prompt_tokens += prompt_tokens
-        self.completion_tokens += completion_tokens
+        # Issue #863 item 2: cached prompt tokens are billed at a fraction of
+        # full price — caps meter the uncached remainder only. Clamped so a
+        # malformed payload (cached > prompt) can never drive spend negative.
+        cached = min(max(0, int(cached_tokens or 0)), max(0, int(prompt_tokens or 0)))
+        total = int(prompt_tokens or 0) + int(completion_tokens or 0) - cached
+        self.prompt_tokens += int(prompt_tokens or 0)
+        self.completion_tokens += int(completion_tokens or 0)
+        self.cached_tokens += cached
         self.reasoning_tokens += int(reasoning_tokens or 0)
-        self.spent_tokens = self.prompt_tokens + self.completion_tokens
+        self.spent_tokens = self.prompt_tokens + self.completion_tokens - self.cached_tokens
         self._roll_day()
         self.day_spent_tokens += total
         if graph_id:
             self.graph_spent_tokens[graph_id] = self.graph_spent_tokens.get(graph_id, 0) + total
         logger.debug(
-            "Token usage recorded: prompt=%d completion=%d reasoning=%d total=%d day=%d graph=%s",
+            "Token usage recorded: prompt=%d completion=%d reasoning=%d cached=%d total=%d day=%d graph=%s",
             prompt_tokens,
             completion_tokens,
             self.reasoning_tokens,
+            cached,
             self.spent_tokens,
             self.day_spent_tokens,
             graph_id or "-",
@@ -154,6 +168,7 @@ class TokenBudget:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "reasoning_tokens": self.reasoning_tokens,
+            "cached_tokens": self.cached_tokens,
             "remaining": self.remaining(graph_id),
             "exceeded": self.is_exceeded(graph_id),
             "estimated_cost": self.estimate_cost(model),
