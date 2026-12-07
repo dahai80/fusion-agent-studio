@@ -187,6 +187,31 @@ def test_browser_available_default_false(monkeypatch, tmp_path):
     assert browser_available() is False
 
 
+def test_browser_available_treats_unreadable_home_as_unavailable(
+    monkeypatch, tmp_path, issue=853
+):
+    # systemd ProtectHome=true / macOS TCC: stat on the home subtree raises
+    # PermissionError; browser_available must degrade to False, not raise.
+    class _EPath:
+        def exists(self):
+            raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("tools.browser_tools.BROWSER_CONFIG_PATH", _EPath())
+    assert browser_available() is False
+
+
+def test_load_config_unreadable_home_raises_file_not_found(monkeypatch, issue=853):
+    from tools import browser_tools
+
+    class _EPath:
+        def exists(self):
+            raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("tools.browser_tools.BROWSER_CONFIG_PATH", _EPath())
+    with pytest.raises(FileNotFoundError):
+        browser_tools._load_config()
+
+
 def test_registry_skips_browser_when_config_absent(monkeypatch, tmp_path):
     nope = tmp_path / "nope.json"
     monkeypatch.setattr("tools.browser_tools.BROWSER_CONFIG_PATH", nope)

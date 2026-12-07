@@ -166,6 +166,11 @@ class AgentContext:
     # during execution, so eval can attribute quality deltas to the asset
     # that fired. Shape: {"memory_hits": [..], "skill_hits": [..]}.
     hit_provenance: dict = field(default_factory=dict)
+    # Issue #866: cumulative per-run spend, updated in add_message from each
+    # message's usage payload. token_usage() recomputes from surviving
+    # messages and collapses after compaction drops history — the cumulative
+    # counter never shrinks, so budgets and run reports reflect real spend.
+    cumulative_usage: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.session_id:
@@ -191,7 +196,39 @@ class AgentContext:
         # not accept usage, so streaming/non-streaming
         # token_budget.record_usage always read empty. Both paths now pass usage.
         if usage:
-            msg["usage"] = usage
+            # Issue #866: cumulative spend never shrinks (token_usage()
+            # recomputes from surviving messages and collapses after
+            # compaction dropped history). A malformed payload is dropped
+            # entirely — token_usage() sums msg["usage"] with plain + and a
+            # string value would crash every later aggregation.
+            try:
+                cu = self.cumulative_usage
+                cu["prompt_tokens"] = int(cu.get("prompt_tokens", 0)) + int(
+                    usage.get("prompt_tokens", 0) or 0
+                )
+                cu["completion_tokens"] = int(cu.get("completion_tokens", 0)) + int(
+                    usage.get("completion_tokens", 0) or 0
+                )
+                cu["calls"] = int(cu.get("calls", 0)) + 1
+                msg["usage"] = usage
+            except (TypeError, ValueError):
+                logger.warning("dropping malformed usage payload: %r", usage)
+        # Issue #866: bounded tool-result ingress. A single terminal tool
+        # result (benchmark stdout, log dump) can be tens of KB and re-sent
+        # on every subsequent LLM call — measured 21k avg prompt/call on an
+        # 80-turn member run (1.7M tokens total). Contexts may opt in via
+        # the tool_result_cap attribute (chars); 0/absent = unchanged.
+        cap = int(getattr(self, "tool_result_cap", 0) or 0)
+        if role == "tool" and cap > 0 and len(content) > cap:
+            head = int(cap * 0.7)
+            tail = cap - head
+            dropped = len(content) - cap
+            content = (
+                content[:head]
+                + "\n...[tool result truncated: %d chars dropped; re-read narrowly if needed]...\n" % dropped
+                + (content[-tail:] if tail > 0 else "")
+            )
+        msg["content"] = content
         self.messages.append(msg)
         # #4 (fusion-harness): durable session event log — message and
         # tool_result/tool_error events ride the single add_message
@@ -257,6 +294,21 @@ class AgentContext:
             return 0.0
         end = self.finished_at or time.time()
         return end - self.started_at
+
+    def token_usage_cumulative(self) -> dict:
+        """Issue #866: real per-run spend — never shrinks on compaction.
+        Falls back to token_usage() when no usage payload was ever seen."""
+        cu = self.cumulative_usage or {}
+        if not cu.get("calls"):
+            return self.token_usage()
+        prompt = int(cu.get("prompt_tokens", 0))
+        completion = int(cu.get("completion_tokens", 0))
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "reasoning_tokens": 0,
+            "total": prompt + completion,
+        }
 
     def token_usage(self) -> dict:
         """Aggregate token usage from all messages."""

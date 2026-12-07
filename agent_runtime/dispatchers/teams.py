@@ -28,6 +28,14 @@ logger = logging.getLogger(__name__)
 TYPED_INBOX_TYPES = ("plan_approval", "shutdown_request", "destructive_gate")
 
 
+class MemberBudgetExhausted(Exception):
+    # Issue #859: cumulative per-member spend crossed the declared cap.
+    # budget_tokens is a per-member dispatch ceiling across ALL runs, not a
+    # per-run cap — the lead must see budget_exhausted instead of silently
+    # overspending (observed 1.4M tokens against a 400k cap).
+    pass
+
+
 def validate_member_constraints(definition, member_name: str, brief_raw: dict):
     # Pre-flight (before any worker): brief completeness is enforced by
     # brief_from_event; budget can only TIGHTEN (brief above the member cap
@@ -200,6 +208,24 @@ class TeamsDispatcher(SubDispatcher):
         if team_rt is None:
             raise KeyError(f"team not registered: {name}")
         return team_rt
+
+    # ---------- member budget ledger (#859) ----------
+
+    def _spend_ledger(self) -> dict:
+        ledger = getattr(self, "_member_spend", None)
+        if ledger is None:
+            ledger = {}
+            self._member_spend = ledger
+        return ledger
+
+    @staticmethod
+    def _spend_key(team_name: str, member_name: str) -> tuple:
+        return (str(team_name), str(member_name))
+
+    def _reset_spend(self, team_name: str) -> None:
+        ledger = self._spend_ledger()
+        for k in [k for k in ledger if k[0] == str(team_name)]:
+            ledger.pop(k, None)
 
     @staticmethod
     def _error(e: Exception) -> dict:
@@ -389,6 +415,9 @@ class TeamsDispatcher(SubDispatcher):
         except Exception as e:
             return self._error(e)
         self._registry()[definition.name] = team_rt
+        # Issue #859: re-registering a team resets its per-member spend ledger —
+        # the error text in _handle_run_member promises exactly this.
+        self._reset_spend(definition.name)
         logger.info(
             "teams.register name=%s members=%d namespace_key=%s",
             definition.name,
@@ -494,6 +523,18 @@ class TeamsDispatcher(SubDispatcher):
                 str(params.get("member", "") or ""),
                 dict(params.get("brief") or {}),
             )
+            # Issue #859: enforce the cumulative per-member budget BEFORE the
+            # dispatch — a member at/over its declared budget_tokens gets a
+            # typed budget_exhausted rejection instead of another silent run.
+            _ledger = self._spend_ledger()
+            _key = self._spend_key(team_rt.definition.name, member.name)
+            _spent = int(_ledger.get(_key, 0))
+            if member.budget_tokens > 0 and _spent >= member.budget_tokens:
+                raise MemberBudgetExhausted(
+                    f"member {member.name} cumulative spend {_spent} tokens has "
+                    f"reached budget_tokens {member.budget_tokens}; raise the "
+                    f"member budget or re-register the team to reset spend"
+                )
             reject_tools_outside_allowlist(member, [str(t) for t in (params.get("tools") or [])])
             errors = validate_brief(brief)
             if errors:
@@ -550,6 +591,15 @@ class TeamsDispatcher(SubDispatcher):
             result.status,
             result.tokens_spent,
         )
+        # Issue #859: charge the run's tokens to the cumulative member ledger
+        # so the pre-flight check above binds across dispatches.
+        _ledger[_key] = _spent + int(getattr(result, "tokens_spent", 0) or 0)
+        _budget_spent = _ledger[_key]
+        _budget_remaining = (
+            max(0, member.budget_tokens - _budget_spent)
+            if member.budget_tokens > 0
+            else None
+        )
         # #778: tier provenance surfaced in the dispatch payload so the
         # studio UI can show why a member ran cheap/strong. Mirrors the
         # kernel resolution order for AS-shaped briefs (brief_from_event
@@ -578,6 +628,8 @@ class TeamsDispatcher(SubDispatcher):
                 "tier": tier,
                 "tier_source": tier_source,
                 "model": model,
+                "budget_spent": _budget_spent,
+                "budget_remaining": _budget_remaining,
             },
         }
 
@@ -936,6 +988,8 @@ class TeamsDispatcher(SubDispatcher):
             team_rt = self._require_team(params)
             team_rt.disband(cleanup_inboxes=bool(params.get("cleanup_inboxes", True)))
             self._registry().pop(team_rt.definition.name, None)
+            # Issue #859: disband drops the spend ledger with the team.
+            self._reset_spend(team_rt.definition.name)
         except Exception as e:
             return self._error(e)
         logger.info("teams.disband team=%s", team_rt.definition.name)
@@ -1096,9 +1150,23 @@ class TeamsDispatcher(SubDispatcher):
             team_rt = self._require_team(params)
             entry = self._lead_entry(team_rt.definition.name)
             if entry is not None and entry.get("task") is not None and not entry["task"].done():
-                raise LeadAlreadyRunningError(
-                    f"lead already running on team {team_rt.definition.name}: {entry.get('lead_id')}"
-                )
+                # Issue #864: a lead wedged on an in-flight member dispatch (or
+                # fully wedged with no live activity) blocked lead_start until a
+                # daemon restart — which also wipes the team. force=True
+                # cancels the stuck lead task and starts fresh.
+                if bool(params.get("force", False)):
+                    entry["task"].cancel()
+                    logger.warning(
+                        "teams.lead_start force-cancelled prior lead team=%s lead=%s",
+                        team_rt.definition.name,
+                        entry.get("lead_id"),
+                    )
+                    entry["running"] = False
+                else:
+                    raise LeadAlreadyRunningError(
+                        f"lead already running on team {team_rt.definition.name}: "
+                        f"{entry.get('lead_id')} (pass force=true to cancel it)"
+                    )
             from ..playbook_store import PlaybookStore, playbook_enabled
 
             lead = TeamLead(
@@ -1134,6 +1202,7 @@ class TeamsDispatcher(SubDispatcher):
                     raise
                 finally:
                     entry["running"] = False
+                    lead.running = False
 
             entry = {"lead": lead, "lead_id": lead.lead_id, "running": True, "task": None}
             self._registry()[("lead", team_rt.definition.name)] = entry
@@ -1151,6 +1220,17 @@ class TeamsDispatcher(SubDispatcher):
                 raise KeyError(f"no lead for team: {team_rt.definition.name}")
             entry["lead"].stop_requested = True
             round_ = entry["lead"].round
+            # Issue #864: cooperative stop waits for the in-flight member
+            # dispatch; force=True cancels the lead task outright — the escape
+            # hatch for a lead wedged with no live LLM/subprocess activity.
+            task = entry.get("task")
+            if bool(params.get("force", False)) and task is not None and not task.done():
+                task.cancel()
+                logger.warning(
+                    "teams.lead_stop force-cancelled lead team=%s lead=%s",
+                    team_rt.definition.name,
+                    entry["lead"].lead_id,
+                )
         except Exception as e:
             return self._error(e)
         logger.info("teams.lead_stop team=%s round=%d", team_rt.definition.name, round_)

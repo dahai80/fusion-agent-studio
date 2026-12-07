@@ -731,6 +731,10 @@ class SubAgentRunner:
                 team=spec.team,
             )
         sub_ctx = self._build_sub_context(spec, parent_ctx)
+        # Issue #866: bounded tool-result ingress for member runs — one huge
+        # terminal result re-sent every turn was the dominant token burn
+        # (21k avg prompt/call over an 80-turn benchmark run).
+        sub_ctx.tool_result_cap = 8000
         if seed_messages:
             base_len = len(sub_ctx.messages)
             sub_ctx.messages = list(seed_messages) + sub_ctx.messages[base_len:]
@@ -760,13 +764,21 @@ class SubAgentRunner:
         if spec.auto_compact_window > 0:
             from .compactor import CompactionConfig, Compactor
 
+            # Issue #866: thin retention for member runs. keep_recent_rounds=1
+            # (kernel default 3 kept 3 huge benchmark rounds verbatim — a
+            # compaction at 28.7k only reached 23.4k) and trigger_ratio=0.85
+            # compacts before the heuristic warning threshold.
             sub_runtime.compactor = Compactor(
-                config=CompactionConfig(context_window=spec.auto_compact_window),
+                config=CompactionConfig(
+                    context_window=spec.auto_compact_window,
+                    keep_recent_rounds=1,
+                    trigger_ratio=0.85,
+                ),
                 llm_gateway=getattr(self.parent_runtime, "llm_gateway", None),
                 memory_engine=getattr(self.parent_runtime, "memory_engine", None),
             )
             logger.info(
-                "subagent compaction window name=%s window=%d",
+                "subagent compaction window name=%s window=%d keep_recent=1 trigger=0.85",
                 spec.name,
                 spec.auto_compact_window,
             )
@@ -794,7 +806,9 @@ class SubAgentRunner:
             for m in sub_ctx.messages[seeded_count:]
             if isinstance(m, dict) and m.get("role") == "assistant"
         )
-        usage = sub_ctx.token_usage()
+        # Issue #866: report real spend — token_usage() collapses after
+        # compaction dropped history (an 80-turn run reported 23k tokens).
+        usage = sub_ctx.token_usage_cumulative()
         tokens_used = int(usage.get("total", 0))
         report_text = self._extract_report_text(sub_ctx, seeded_count)
         error_text = sub_ctx.error

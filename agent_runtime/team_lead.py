@@ -14,6 +14,7 @@
 #   "reason": ...}; budget-stop blocks non-done tasks with a self-reference
 #   blocked_by placeholder (kernel requires non-empty blocked_by) plus the
 #   metadata reason.
+import asyncio
 import json
 import logging
 import time
@@ -507,6 +508,14 @@ class TeamLead:
                     self.team_rt.transition_task(task.id, "done")
                 last_result = str(result.summary or result.error or "")
                 self.round += 1
+                # Issue #864: stop_requested is honored at the top of the loop,
+                # but a member dispatch can run for ~100 minutes — without this
+                # check the lead burned one more full member dispatch after the
+                # operator's stop (observed on round 4, lead-4eb4cbef).
+                if self.stop_requested:
+                    raise LeadStoppedError(
+                        f"lead stopped at round {self.round} after member {member.name} run"
+                    )
             raise LeadMaxRoundsError(f"lead hit max_rounds={max_rounds} without completion")
         except LeadError as e:
             self.running = False
@@ -517,6 +526,13 @@ class TeamLead:
             )
             if isinstance(e, LeadBudgetError):
                 self._block_board("lead budget exhausted")
+            raise
+        except asyncio.CancelledError:
+            # Issue #864: forced stop (teams.lead_stop force=True) cancels the
+            # lead task — a wedged lead must clear its running flag so the
+            # team does not need a daemon restart to become startable again.
+            self.running = False
+            self.vlog.append("stopped", self.round, {"error": "lead task cancelled"})
             raise
         except Exception as e:
             self.running = False
