@@ -31,6 +31,10 @@ class TestIssue478GatewayWiring:
     @pytest.mark.asyncio
     async def test_main_runtime_compactor_uses_gateway_llm(self, monkeypatch):
         monkeypatch.setenv("FUSION_COMPACT_MLX", "1")
+        # fusion-harness >=0.49 requires an explicit LLM opt-in
+        # (FUSION_COMPACT_LLM=1) on top of FUSION_COMPACT_MLX; the pin
+        # (<0.42) ignores it. Set both for cross-version determinism.
+        monkeypatch.setenv("FUSION_COMPACT_LLM", "1")
         gw = LLMGateway()
         rt = AgentRuntime(llm_gateway=gw)
         assert rt.compactor.llm_gateway is rt.llm_gateway
