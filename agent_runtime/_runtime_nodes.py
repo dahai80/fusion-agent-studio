@@ -995,6 +995,7 @@ class _NodeExecutorsMixin:
                                 "reason": reason,
                                 "node_id": node.label,
                             },
+                            ctx=ctx,
                         )
                         if gate == "safety":
                             yield AgentEvent(
@@ -1388,6 +1389,7 @@ class _NodeExecutorsMixin:
                                     "node_id": node.label,
                                     "path": "self_repair",
                                 },
+                                ctx=ctx,
                             )
                             if gate == "safety":
                                 yield AgentEvent(
@@ -1526,6 +1528,7 @@ class _NodeExecutorsMixin:
                     "node_id": node.label,
                     "path": "parallel",
                 },
+                ctx=ctx,
             )
             return blocked, True
         if funnel_outcome.args != func_args:
@@ -1744,6 +1747,7 @@ class _NodeExecutorsMixin:
                     "node_id": node.label,
                     "path": "tool_node",
                 },
+                ctx=ctx,
             )
             if gate == "safety":
                 yield AgentEvent(
