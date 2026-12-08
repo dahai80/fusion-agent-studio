@@ -403,6 +403,11 @@ class TrajectoryWriter:
             return None
         return self._write_record(record, status)
 
+    def snapshot(self, session_id: str):
+        # Read-only view of the in-memory record without consuming it (the
+        # flywheel trace emitter reads this right before flush()).
+        return self._records.get(session_id)
+
     def _rotate_files(self) -> None:
         # Audit P1-13/3M-1: rotate trajectory files by count, delete the oldest
         # (legacy .json + normative .jsonl).

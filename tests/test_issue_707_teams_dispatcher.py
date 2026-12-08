@@ -581,7 +581,11 @@ class TestRoleTemplates:
         members = {m.name: m for m in reg["pair"].definition.members}
         assert "[role contract] write docs/review-<stage>.md with verdict: pass|reject" in members["worker-a"].context
         assert "[output artifact] docs/review-<stage>.md" in members["worker-a"].context
-        assert members["worker-b"].context == "[role contract] implement the stage contract end to end"
+        # Issue #866 follow-up: environment facts ride every member context.
+        assert members["worker-b"].context.startswith(
+            "[role contract] implement the stage contract end to end"
+        )
+        assert "[environment facts]" in members["worker-b"].context
 
     async def test_register_without_templates(self, daemon):
         rt, _client = _runtime()

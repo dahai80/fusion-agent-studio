@@ -128,6 +128,9 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         # late daemon wiring (daemon_server._get_hooks) stays in sync.
         self._hooks_engine = None
         self._tool_call_chain_count = 0
+        # Flywheel trace emitter (flywheel step 1): lazy init at teardown,
+        # one JSONL record per session under ~/.fusion/flywheel/agent-studio.
+        self._trace_emitter = None
         # Audit P3-1: consecutive checkpoint failure count moved to per-exec
         # ctx.checkpoint_fail_count (was a singleton; concurrent executions clobbered
         # each other and misjudged the threshold). See _save_checkpoint.
@@ -507,7 +510,15 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         ):
             yield event
 
-    async def _fire_observability_hook(self, event: str, payload: dict) -> None:
+    async def _fire_observability_hook(self, event: str, payload: dict, ctx=None) -> None:
+        # Flywheel signal capture (flywheel step 1): TOOL_DENY counts feed the
+        # per-session provenance block the trace emitter reads at teardown.
+        if ctx is not None and event == "TOOL_DENY":
+            try:
+                md = ctx.metadata
+                md["flywheel_denied_count"] = int(md.get("flywheel_denied_count", 0)) + 1
+            except Exception as e:
+                logger.warning("flywheel deny-count failed: %s", e)
         if self.hooks is None:
             return
         try:
@@ -787,6 +798,65 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                 hp = getattr(ctx_ref, "hit_provenance", None)
                 if hp:
                     writer.record_hit_provenance(ctx_ref.session_id, hp)
+                # Flywheel trace export (flywheel step 1): one JSONL record per
+                # session, routed by provenance taint. Taint is coarse for now:
+                # any exfil-capable tool ran in the session quarantines the
+                # trace (fail-closed — better over-isolate than train on
+                # tainted data). Opt-out: FUSION_FLYWHEEL_TRACE=off.
+                if os.environ.get("FUSION_FLYWHEEL_TRACE", "1").strip().lower() not in (
+                    "0",
+                    "off",
+                    "false",
+                ):
+                    try:
+                        if self._trace_emitter is None:
+                            # Kernel API is version-gated: the pin is
+                            # >=0.35,<0.42 and TraceEmitter landed later, so a
+                            # missing symbol degrades to no-op (logged once).
+                            from fusion_harness import TraceEmitter
+                            from fusion_harness.provenance import EXFIL_CAPABLE
+
+                            self._trace_emitter = TraceEmitter(
+                                root_dir=os.environ.get(
+                                    "FUSION_FLYWHEEL_DIR",
+                                    "~/.fusion/flywheel/agent-studio",
+                                )
+                            )
+                        snap = writer.snapshot(ctx_ref.session_id)
+                        if snap is not None:
+                            # Tool names from both the LLM tool-call loop
+                            # (record.tool_calls) and direct tool nodes
+                            # (tool_result / tool_call events).
+                            tool_names = {tc.get("name", "") for tc in snap.tool_calls}
+                            tool_names |= {
+                                ev.get("name", "")
+                                for ev in snap.events
+                                if ev.get("type") in ("tool_result", "tool_call", "tool_call_start")
+                            }
+                            self._trace_emitter.emit(
+                                {
+                                    "session_id": ctx_ref.session_id,
+                                    "trace_id": snap.trace_id,
+                                    "graph_name": graph.name,
+                                    "status": status,
+                                    "stop_reason": getattr(ctx_ref, "stop_reason", ""),
+                                    "started_at": snap.started_at,
+                                    "iterations": snap.iteration_count,
+                                    "tool_calls": snap.tool_calls,
+                                    "tool_names": sorted(n for n in tool_names if n),
+                                    "node_transitions": snap.node_transitions,
+                                    "token_usage": snap.token_usage,
+                                    "error": snap.error,
+                                    "provenance": {
+                                        "has_tainted_input": bool(tool_names & set(EXFIL_CAPABLE)),
+                                        "permission_denied_count": int(
+                                            ctx_ref.metadata.get("flywheel_denied_count", 0)
+                                        ),
+                                    },
+                                }
+                            )
+                    except Exception as e:
+                        logger.warning("flywheel trace emit failed: %s", e)
                 writer.flush(ctx_ref.session_id, status=status)
             except (OSError, ValueError, TypeError) as e:
                 logger.warning("trajectory flush failed: %s", e)
@@ -1026,15 +1096,22 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                         # messages (collapses after compaction) and feeding
                         # the full sum to record_usage() every iteration
                         # double-counted — both directions broke caps.
+                        # Issue #863 item 2: the cached delta rides along so
+                        # record_usage can meter the uncached remainder only.
                         cum = ctx.token_usage_cumulative()
-                        last_p, last_c = getattr(ctx, "_budget_recorded", (0, 0))
+                        recorded = getattr(ctx, "_budget_recorded", (0, 0, 0))
+                        if len(recorded) == 2:
+                            recorded = (recorded[0], recorded[1], 0)
+                        last_p, last_c, last_k = recorded
                         token_budget.record_usage(
                             max(0, cum.get("prompt_tokens", 0) - last_p),
                             max(0, cum.get("completion_tokens", 0) - last_c),
+                            cached_tokens=max(0, cum.get("cached_tokens", 0) - last_k),
                         )
                         ctx._budget_recorded = (
                             cum.get("prompt_tokens", 0),
                             cum.get("completion_tokens", 0),
+                            cum.get("cached_tokens", 0),
                         )
                         # Proactive context pruning at 70% budget
                         if (

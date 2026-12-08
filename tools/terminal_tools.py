@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+from pathlib import Path
 
 from .base import BaseTool
 
@@ -54,6 +55,41 @@ _CATASTROPHIC_PATTERNS = [
 # #640: host-side paths that can never resolve inside the workspace-scoped
 # container (only the session workdir is mounted at /workspace).
 _HOST_PATH_PATTERN = re.compile(r"(?:/Users/\S+|/home/\S+|~/\S+|~|/app/\S+)", re.IGNORECASE)
+
+# Issue #866 follow-up: the inverse mapping of #640. Members alternate
+# between sandboxed dispatches (workspace mounted at /workspace) and local
+# dispatches (no /workspace on the host) — container-convention paths then
+# die on the local backend and the member burns its budget re-probing the
+# environment (measured: a 410k-token attempt died on exactly this loop).
+# On the LOCAL backend only, remap /workspace path tokens to the session
+# workspace root so both path forms resolve. Negative lookbehind keeps
+# URLs (scheme://host/workspace) untouched.
+_CONTAINER_WS_PATTERN = re.compile(r"(?<![\w:/])/workspace(?=/|\s|\"|'|$)")
+
+
+def _remap_container_workspace(command: str, workdir: str) -> tuple[str, str]:
+    from tools.file_tools import workspace_root
+
+    try:
+        root = str(workspace_root())
+    except Exception:
+        root = str(Path.home() / ".fusion-agent-studio" / "workspaces")
+    # A member dispatching with an explicit workdir anchors the mount point:
+    # the container mounts THAT workdir at /workspace, so /workspace maps to
+    # it, not to the global workspace root.
+    if workdir and not workdir.startswith("/workspace"):
+        root = workdir.rstrip("/")
+    elif workdir:
+        root = root.rstrip("/")
+
+    def _sub(text: str) -> str:
+        return _CONTAINER_WS_PATTERN.sub(root, text)
+
+    remapped_cmd = _sub(command)
+    remapped_wd = _sub(workdir) if workdir.startswith("/workspace") else workdir
+    if remapped_cmd != command or remapped_wd != workdir:
+        logger.info("terminal remapped /workspace paths to %s (local backend)", root)
+    return remapped_cmd, remapped_wd
 
 
 def _find_host_path(command: str) -> str:
@@ -170,6 +206,12 @@ class TerminalTool(BaseTool):
             # carry the scope so the agent can re-anchor without burning
             # turns guessing the boundary.
             return f"{body}\n[hint] sandboxed: workspace-scoped access only — the session workdir is mounted at /workspace; host paths are not reachable."
+
+        # Issue #866 follow-up: local backend has no /workspace — remap the
+        # container-convention paths to the session workspace before exec so
+        # members alternating between sandboxed and local dispatches never
+        # burn turns re-probing a path that will never exist.
+        command, workdir = _remap_container_workspace(command, workdir)
 
         try:
             proc = await asyncio.create_subprocess_shell(
