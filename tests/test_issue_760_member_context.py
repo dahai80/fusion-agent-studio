@@ -2,6 +2,11 @@
 # boundary. Previously _handle_register dropped the field silently, so every
 # member registered with the dataclass default context="" and the harness
 # had nothing to inject into member turns.
+#
+# Since the #866 follow-up, every member context also carries the
+# deterministic environment-facts block (dispatchers.teams.member_environment_facts)
+# appended at register time — assertions below check the user-supplied text is
+# preserved verbatim (as the prefix) plus the facts block, not raw equality.
 from __future__ import annotations
 
 import pytest
@@ -43,7 +48,8 @@ async def test_register_carries_member_context(daemon):
     assert res["status"] == "ok"
     team_rt = daemon._get_runtime().teams_registry["pair"]
     member = next(m for m in team_rt.definition.members if m.name == "worker-a")
-    assert member.context == "You own data ingestion. Prefer csv over json."
+    assert member.context.startswith("You own data ingestion. Prefer csv over json.")
+    assert "environment facts" in member.context
 
 
 async def test_register_context_defaults_empty(daemon):
@@ -53,7 +59,8 @@ async def test_register_context_defaults_empty(daemon):
     assert res["status"] == "ok"
     team_rt = daemon._get_runtime().teams_registry["pair"]
     member = next(m for m in team_rt.definition.members if m.name == "worker-b")
-    assert member.context == ""
+    # empty user context still gets the facts block — never a bare ""
+    assert member.context.startswith("[environment facts]")
 
 
 async def test_register_context_none_and_non_string_coerced(daemon):
@@ -65,5 +72,6 @@ async def test_register_context_none_and_non_string_coerced(daemon):
     res = await _run(daemon, "teams.register", {"definition": definition})
     assert res["status"] == "ok"
     members = daemon._get_runtime().teams_registry["pair"].definition.members
-    assert members[0].context == ""
-    assert members[1].context == "12345"
+    assert members[0].context.startswith("[environment facts]")
+    assert members[1].context.startswith("12345")
+    assert "environment facts" in members[1].context
