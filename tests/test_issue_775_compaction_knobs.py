@@ -50,6 +50,14 @@ def _clean_env(monkeypatch):
 
 class TestTriggerRatioChokePoint:
     def _compactor(self, **cfg) -> Compactor:
+        # fusion-harness >=0.49 added a "micro" compaction level with a
+        # default micro_buffer=8000; on the PyPI pin (<0.42) the field does
+        # not exist. Pin it off so the heuristic expectations here hold on
+        # both harness generations.
+        import inspect
+
+        if "micro_buffer" in inspect.signature(CompactionConfig).parameters:
+            cfg.setdefault("micro_buffer", 0)
         return Compactor(config=CompactionConfig(**cfg))
 
     def test_trigger_forces_warning_between_thresholds(self):

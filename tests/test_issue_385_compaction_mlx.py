@@ -60,6 +60,11 @@ def test_chinese_retention_buckets():
 @pytest.mark.asyncio
 async def test_compact_async_uses_mlx_summary(monkeypatch):
     monkeypatch.delenv("FUSION_COMPACT_MLX", raising=False)
+    # fusion-harness >=0.49 gates LLM summarization behind an explicit
+    # opt-in (config llm_summarizer="llm" or FUSION_COMPACT_LLM=1); the
+    # PyPI pin (<0.42) keys off FUSION_COMPACT_MLX alone. Set both so the
+    # gateway path is exercised on either harness generation.
+    monkeypatch.setenv("FUSION_COMPACT_LLM", "1")
     gateway = _Gateway()
     compactor = Compactor(config=_config(), llm_gateway=gateway)
     out = await compactor.compact_async(_long_messages(), "error")
