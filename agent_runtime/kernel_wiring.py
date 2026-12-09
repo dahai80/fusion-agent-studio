@@ -374,6 +374,22 @@ def make_studio_agent_fn(runtime):
             privacy=str((spec.metadata or {}).get("privacy", "") or ""),
         )
         report = await runner.run(sspec)
+        # Issue #826/#878: charge the harness session BEFORE any early raise so
+        # SubagentResult.tokens_spent (and every budget cap keyed on it, plus
+        # the teams.spend ledger) reflects real token spend on every exit path.
+        # Previously only the success path charged: turn-cap partial runs and
+        # failed runs reported 0 tokens, so the issue-#859 per-member budget
+        # gate never tripped for members whose spend was all failed runs.
+        charged = getattr(report, "tokens_used", 0) or 0
+        if charged > 0 and session is not None:
+            state = session.record_turn(int(charged))
+            if state != "ok":
+                logger.warning(
+                    "kernel agent_fn token charge state=%s name=%s tokens=%d",
+                    state,
+                    spec.name,
+                    int(charged),
+                )
         # Issue #858: a turn-cap partial run is not a completed task. Surface
         # it as a raised error (kernel contract: exception → status="failed")
         # so the lead re-dispatches instead of marking the task done.
@@ -394,19 +410,6 @@ def make_studio_agent_fn(runtime):
             logger.warning("kernel agent_fn subagent failed name=%s error=%s", spec.name, error)
             raise RuntimeError(f"subagent {spec.name} failed: {error}")
         text = str(getattr(report, "report", "") or "")
-        # issue #826: charge the harness session so SubagentResult.tokens_spent
-        # (and every budget cap keyed on it) reflects real token spend. The
-        # studio SubAgentReport tracked the count, but the bridge dropped it.
-        charged = getattr(report, "tokens_used", 0) or 0
-        if charged > 0 and session is not None:
-            state = session.record_turn(int(charged))
-            if state != "ok":
-                logger.warning(
-                    "kernel agent_fn token charge state=%s name=%s tokens=%d",
-                    state,
-                    spec.name,
-                    int(charged),
-                )
         logger.info(
             "kernel agent_fn subagent done name=%s ok=%s turns=%s tokens=%s",
             spec.name,

@@ -157,6 +157,67 @@ class TestPartialRunContract:
         text = await agent_fn(spec, session=_Session())
         assert text == "done"
 
+    async def test_partial_run_charges_tokens_before_raising(self):
+        # Issue #878: a turn-cap partial run must charge the harness session
+        # before raising, or the per-member budget gate (#859) and the
+        # teams.spend ledger (#872) never see the wasted tokens.
+        class _Report:
+            ok = True
+            partial = True
+            report = "tried what I could"
+            tokens_used = 664031
+            error = ""
+
+        class _Runner:
+            async def run(self, sspec):
+                return _Report()
+
+        class _Rt:
+            subagent_runner = _Runner()
+
+        charged: list[int] = []
+
+        class _Session:
+            def record_turn(self, tokens):
+                charged.append(tokens)
+                return "ok"
+
+        agent_fn = make_studio_agent_fn(_Rt())
+        spec = SubagentSpec(name="w", prompt="p", max_turns=8, budget_tokens=5000)
+        with pytest.raises(RuntimeError, match="turn cap"):
+            await agent_fn(spec, session=_Session())
+        assert charged == [664031]
+
+    async def test_failed_run_charges_tokens_before_raising(self):
+        # Issue #878: a failed run (report.ok=False) must also charge — dead
+        # runs are exactly the spend the budget gate exists to catch.
+        class _Report:
+            ok = False
+            partial = False
+            report = ""
+            tokens_used = 15000
+            error = "boom"
+
+        class _Runner:
+            async def run(self, sspec):
+                return _Report()
+
+        class _Rt:
+            subagent_runner = _Runner()
+
+        charged: list[int] = []
+
+        class _Session:
+            def record_turn(self, tokens):
+                charged.append(tokens)
+                return "ok"
+
+        agent_fn = make_studio_agent_fn(_Rt())
+        spec = SubagentSpec(name="w", prompt="p", max_turns=8, budget_tokens=5000)
+        with pytest.raises(RuntimeError, match="failed"):
+            await agent_fn(spec, session=_Session())
+        assert charged == [15000]
+
 
 def _llm_transport(captured: list[dict]):
     def handler(request: httpx.Request) -> httpx.Response:
