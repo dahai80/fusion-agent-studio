@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.15 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.16 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/bb/71/711e06c82f6864a8dda56e7450c0b9c677ec4cefb70d2b6905502954a139/fusion_agent_studio-0.19.15.tar.gz"
-  sha256 "823223cd726d677ae13ec7fa4e4eb2666e2d139485c56a93b1a2cd28e7151af4"
+  url "https://files.pythonhosted.org/packages/77/e4/2762b0f385df820bb9d9d5a0deb3394697ede7f03b3dee1f07b72bfa0579/fusion_agent_studio-0.19.16.tar.gz"
+  sha256 "a11baff99506ac9f6d2462bd8e345a06b47a0bcd5886521c9bd53ce09c316b16"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -57,8 +57,8 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl"
-    sha256 "152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1"
+    url "https://files.pythonhosted.org/packages/df/48/610571d52434f658a11439e19273e8231c3de266533137153d998c017670/fastapi-0.166.0-py3-none-any.whl"
+    sha256 "1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
