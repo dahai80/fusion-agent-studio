@@ -211,6 +211,7 @@ class TeamsDispatcher(SubDispatcher):
             "teams.runs_list": self._handle_runs_list,
             "teams.run_messages": self._handle_run_messages,
             "teams.run_usage": self._handle_run_usage,
+            "teams.spend": self._handle_spend,
             "teams.supplement": self._handle_supplement,
             "teams.wakeup_create": self._handle_wakeup_create,
         }
@@ -1477,6 +1478,24 @@ class TeamsDispatcher(SubDispatcher):
             "teams.run_usage team=%s task=%s rows=%d", team_rt.definition.name, task_id, len(rows)
         )
         return {"status": "ok", "team": team_rt.definition.name, "task_id": task_id, "usage": rows}
+
+    async def _handle_spend(self, params: dict) -> dict:
+        # Issue #872: read-only exposure of the per-member cumulative spend
+        # ledger (#859). Straight from _spend_ledger() — no recomputation,
+        # no mutation; clients render spent/budget bars from this as-is.
+        try:
+            team_rt = self._require_team(params)
+            name = str(team_rt.definition.name)
+            ledger = self._spend_ledger()
+            spend = {
+                member: int(ledger.get((team, member), 0) or 0)
+                for (team, member) in ledger
+                if team == name
+            }
+        except Exception as e:
+            return self._error(e)
+        logger.info("teams.spend team=%s members=%d", name, len(spend))
+        return {"status": "ok", "team": name, "spend": spend}
 
     # ---------- mid-run steering (#748, harness #64 queue) ----------
 
