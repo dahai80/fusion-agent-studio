@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import inspect
 import json
 import logging
 import os
@@ -1153,7 +1154,12 @@ async def _rpc(method: str, params: dict) -> dict:
     handler = daemon._get_handler(method)
     if handler is None:
         raise_api_error(ErrorCode.INTERNAL_ERROR, detail=f"RPC method not found: {method}")
-    return await handler(params)
+    # Issue #884: tolerate sync handlers — awaiting a plain dict 500s the
+    # whole bridge. All handlers are async by convention; this is a guard.
+    result = handler(params)
+    if inspect.isawaitable(result):
+        result = await result
+    return result
 
 
 @app.post("/v1/runs", dependencies=[Depends(_require_auth_if_configured)])
