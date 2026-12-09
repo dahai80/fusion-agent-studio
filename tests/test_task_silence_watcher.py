@@ -80,11 +80,17 @@ async def test_stack_change_resets_and_active_tasks_stay_quiet(caplog):
     watcher = TaskSilenceWatcher(threshold=10.0, check_interval=3600)
     phase1 = asyncio.Event()
     phase2 = asyncio.Event()
+    moved = asyncio.Event()
 
     async def _moves():
         await phase1.wait()
-        await asyncio.sleep(1000)  # different await — sig must change
-        phase2.set()
+        # signal BEFORE suspending on the second await: when `moved` fires,
+        # this task is guaranteed to be parked on phase2.wait() — the fixed
+        # 3x sleep(0) handshake raced under CI load and left the task parked
+        # on phase1.wait(), so a later phase2.set() was missed and the
+        # trailing await hung past the 120s pytest-timeout.
+        moved.set()
+        await phase2.wait()
 
     task = asyncio.create_task(_moves())
     task.set_name("active-member-dispatch")
@@ -96,8 +102,7 @@ async def test_stack_change_resets_and_active_tasks_stay_quiet(caplog):
         entry[1] -= watcher.threshold + 1  # old enough to dump...
         # ...but the task moves to a different await first
         phase1.set()
-        for _ in range(3):
-            await asyncio.sleep(0)
+        await asyncio.wait_for(moved.wait(), 5)
         watcher._check()
         assert "active-member-dispatch" not in caplog.text, (
             "stack change must reset the silence clock instead of dumping"
@@ -105,5 +110,5 @@ async def test_stack_change_resets_and_active_tasks_stay_quiet(caplog):
         assert entry[2] is False and entry[1] >= 0
 
     phase2.set()
-    await task
+    await asyncio.wait_for(task, 5)
     watcher.stop()
