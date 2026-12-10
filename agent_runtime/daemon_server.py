@@ -1269,12 +1269,21 @@ class DaemonServer:
         # #633: thread-based stall watchdog — if this loop stops servicing
         # beats (any sync call blocking it), dump thread + task stacks to
         # stderr so the wedge point is diagnosable without root.
-        from .loop_watchdog import LoopWatchdog, watchdog_enabled
+        from .loop_watchdog import LoopWatchdog, TaskSilenceWatcher, watchdog_enabled
 
         watchdog: LoopWatchdog | None = None
+        silence_watcher: TaskSilenceWatcher | None = None
         if watchdog_enabled():
             watchdog = LoopWatchdog(loop)
             watchdog.start()
+        # attempt-17 2026-12-09: loop-healthy task orphan (lost wakeup) hung a
+        # member dispatch 70+ min undetected — dump tasks whose await stack
+        # stops changing long enough to rule out any legitimate await.
+        from .loop_watchdog import silence_dump_enabled
+
+        if silence_dump_enabled():
+            silence_watcher = TaskSilenceWatcher()
+            silence_watcher.start()
 
         try:
             await stop_event.wait()
@@ -1287,6 +1296,8 @@ class DaemonServer:
                 logger.exception("daemon stop() raised during shutdown")
                 raise
         finally:
+            if silence_watcher is not None:
+                silence_watcher.stop()
             if watchdog is not None:
                 watchdog.stop()
 
