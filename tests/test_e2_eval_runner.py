@@ -242,7 +242,7 @@ class TestDispatcher:
             encoding="utf-8",
         )
         d = EvalDispatcher(self._daemon_stub())
-        listing = d.get_handlers()["eval.listDatasets"]({})
+        listing = await d.get_handlers()["eval.listDatasets"]({})
         assert listing["datasets"][0]["name"] == "t"
         result = await d.get_handlers()["eval.run"]({"dataset_path": str(tmp_path / "ds.yaml")})
         assert result["dataset"] == "t"
