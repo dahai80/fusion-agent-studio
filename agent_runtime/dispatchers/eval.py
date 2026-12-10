@@ -45,7 +45,11 @@ class EvalDispatcher(SubDispatcher):
         report = await runner.run(dataset, graph_id=graph_id, limit=limit)
         return report.to_dict()
 
-    def _handle_eval_list(self, params: dict) -> dict:
+    async def _handle_eval_list(self, params: dict) -> dict:
+        # Issue #884: must be async — the rpc transports (UDS _dispatch and
+        # the /v1/rpc bridge) both `await handler(params)` unconditionally;
+        # a sync handler here surfaced as "object dict can't be used in
+        # 'await' expression" -> bare HTTP 500 on the evals page.
         return {"datasets": self._get_runner().list_datasets()}
 
     async def _handle_eval_from_trace(self, params: dict) -> dict:

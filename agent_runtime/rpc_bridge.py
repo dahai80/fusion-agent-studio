@@ -372,7 +372,17 @@ def register_rpc_bridge(
                 ErrorCode.PARAM_FORMAT_ERROR,
                 detail=f"method not allowed: {method}",
             )
-        result = await rpc(method, params)
+        try:
+            result = await rpc(method, params)
+        except Exception as e:
+            # Issue #884: an unexpected handler failure must not surface as a
+            # bare 500 with the traceback only in stderr — log it here and
+            # return a structured error envelope like the UDS dispatch does.
+            logger.exception("web rpc %s failed", method)
+            raise_api_error(
+                ErrorCode.INTERNAL_ERROR,
+                detail=f"rpc {method} failed: {e}",
+            )
         if audit is not None and _is_mutating(method):
             ok = isinstance(result, dict) and result.get("status") != "error"
             audit(
