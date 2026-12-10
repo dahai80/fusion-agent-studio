@@ -1091,28 +1091,11 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                             return
 
                     if token_budget:
-                        # Issue #866: budget accounting on the cumulative
-                        # delta. token_usage() recomputes from surviving
-                        # messages (collapses after compaction) and feeding
-                        # the full sum to record_usage() every iteration
-                        # double-counted — both directions broke caps.
-                        # Issue #863 item 2: the cached delta rides along so
-                        # record_usage can meter the uncached remainder only.
-                        cum = ctx.token_usage_cumulative()
-                        recorded = getattr(ctx, "_budget_recorded", (0, 0, 0))
-                        if len(recorded) == 2:
-                            recorded = (recorded[0], recorded[1], 0)
-                        last_p, last_c, last_k = recorded
-                        token_budget.record_usage(
-                            max(0, cum.get("prompt_tokens", 0) - last_p),
-                            max(0, cum.get("completion_tokens", 0) - last_c),
-                            cached_tokens=max(0, cum.get("cached_tokens", 0) - last_k),
-                        )
-                        ctx._budget_recorded = (
-                            cum.get("prompt_tokens", 0),
-                            cum.get("completion_tokens", 0),
-                            cum.get("cached_tokens", 0),
-                        )
+                        # Issue #878: recording stays in LLMFunnel.post_llm
+                        # only (per-call, compaction-immune). The cumulative
+                        # delta here recorded every call a SECOND time —
+                        # metered spend was 2x real billable spend on every
+                        # budgeted run. This gate keeps prune + stop checks.
                         # Proactive context pruning at 70% budget
                         if (
                             token_budget.max_tokens > 0
@@ -1159,13 +1142,27 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                                         "artifact_tokens": artifact_tokens,
                                     },
                                 )
-                        if token_budget.is_exceeded():
+                        # Issue #878: raw-token stop — cost caps meter the
+                        # uncached remainder (#863), so a high cache-hit run
+                        # (measured 88.8%) can burn ~9x its cap in raw tokens
+                        # without tripping the metered cap. raw_max_tokens
+                        # (0=off) is the workload guardrail: raw cumulative
+                        # prompt+completion, cache ignored.
+                        _raw_cap = getattr(token_budget, "raw_max_tokens", 0) or 0
+                        _raw_spent = (
+                            int(ctx.token_usage_cumulative().get("total", 0) or 0)
+                            if _raw_cap > 0
+                            else 0
+                        )
+                        if _raw_spent >= _raw_cap or token_budget.is_exceeded():
                             mode = "stream" if stream else "batch"
                             logger.warning(
-                                "Token budget exceeded (%s): %d/%d",
+                                "Token budget exceeded (%s): metered=%d/%d raw=%d%s",
                                 mode,
                                 token_budget.spent_tokens,
                                 token_budget.max_tokens,
+                                _raw_spent,
+                                "" if _raw_cap <= 0 else "/%d" % _raw_cap,
                             )
                             yield AgentEvent(
                                 type=AgentEventType.TOKEN_BUDGET_EXCEEDED,
@@ -1199,6 +1196,40 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                                 if not ctx.stop_reason:
                                     ctx.stop_reason = "max_iterations"
                                 break
+                            # Issue #878: the outer node-loop budget gate never
+                            # runs inside a single agent-loop node — a member
+                            # looping tools here made LLM call after LLM call
+                            # with the cap checked only at node boundaries,
+                            # effectively never (measured: 400k spec budget,
+                            # 1.43M actual). Stop BEFORE the next LLM call.
+                            # Recording stays in LLMFunnel.post_llm (per-call,
+                            # compaction-immune); this gate only checks.
+                            if token_budget is not None:
+                                raw_cap = getattr(token_budget, "raw_max_tokens", 0) or 0
+                                raw_spent = 0
+                                if raw_cap > 0:
+                                    raw_spent = int(
+                                        ctx.token_usage_cumulative().get("total", 0) or 0
+                                    )
+                                if raw_spent >= raw_cap or token_budget.is_exceeded():
+                                    logger.warning(
+                                        "Token budget exceeded (agent loop): metered=%d/%d raw=%d%s",
+                                        token_budget.spent_tokens,
+                                        token_budget.max_tokens,
+                                        raw_spent,
+                                        "" if raw_cap <= 0 else "/%d" % raw_cap,
+                                    )
+                                    yield AgentEvent(
+                                        type=AgentEventType.TOKEN_BUDGET_EXCEEDED,
+                                        content=(
+                                            "Token budget exceeded: "
+                                            f"{token_budget.spent_tokens}/{token_budget.max_tokens}"
+                                        ),
+                                        metadata=token_budget.status(),
+                                    )
+                                    ctx.stop_reason = "budget_exceeded"
+                                    ctx.finished_at = time.time()
+                                    return
                             # Compaction hook point (M2): compact above threshold before feedback
                             if self.compactor is not None:
                                 level = self.compactor.should_compact(ctx.messages)

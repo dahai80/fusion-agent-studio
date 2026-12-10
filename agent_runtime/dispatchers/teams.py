@@ -50,6 +50,7 @@ def member_environment_facts() -> str:
         "from NOTES.md verbatim; re-read narrowly, do not re-derive."
     )
 
+
 # #781: kernel message types that surface as actionable inbox cards
 # (web-shell#177 R3). shutdown_response is a reply type, not a card.
 TYPED_INBOX_TYPES = ("plan_approval", "shutdown_request", "destructive_gate")
@@ -246,6 +247,30 @@ class TeamsDispatcher(SubDispatcher):
             self._member_spend = ledger
         return ledger
 
+    def _merged_spend(self) -> dict:
+        # Issue #878 (dual-ledger split): lead-path dispatches (team_lead ->
+        # TeamRuntime.run_member) charge only the harness ledger
+        # (TeamRuntime.member_spend()); the teams.run_member handler charges
+        # this dispatcher's ledger. teams.spend and the #859 pre-dispatch
+        # gate must see both. Per (team, member) take the max — both sides
+        # track lifetime cumulative spend for the same member, so the larger
+        # value is at-least-as-accurate; summing would double-count a
+        # dispatch that charged both ledgers.
+        merged = dict(self._spend_ledger())
+        for team_rt in self._registry().values():
+            name = getattr(getattr(team_rt, "definition", None), "name", "")
+            getter = getattr(team_rt, "member_spend", None)
+            if not name or getter is None:
+                continue
+            try:
+                harness = getter()
+            except Exception:
+                continue
+            for member, spent in harness.items():
+                key = self._spend_key(name, member)
+                merged[key] = max(int(merged.get(key, 0) or 0), int(spent or 0))
+        return merged
+
     @staticmethod
     def _spend_key(team_name: str, member_name: str) -> tuple:
         return (str(team_name), str(member_name))
@@ -298,7 +323,7 @@ class TeamsDispatcher(SubDispatcher):
             # output_artifact} rows referenced by members via role_template, so
             # pipelines like req/prd/rnd/valid/launch register in one call.
             templates: dict[str, dict[str, str]] = {}
-            for t in (raw.get("role_templates") or []):
+            for t in raw.get("role_templates") or []:
                 if not isinstance(t, dict):
                     raise ValueError("role_templates entries must be objects")
                 t_name = str(t.get("name", "") or "")
@@ -310,6 +335,7 @@ class TeamsDispatcher(SubDispatcher):
                     "prompt_contract": str(t.get("prompt_contract", "") or ""),
                     "output_artifact": str(t.get("output_artifact", "") or ""),
                 }
+
             def _member_context(m: dict) -> str:
                 # #810 request #3: role_template reference resolves against the
                 # team's role_templates; contract + artifact path ride the
@@ -319,7 +345,9 @@ class TeamsDispatcher(SubDispatcher):
                 if not ref:
                     # Issue #866 follow-up: environment facts ride every
                     # member context, template or not.
-                    return ctx + ("\n" + member_environment_facts() if ctx else member_environment_facts())
+                    return ctx + (
+                        "\n" + member_environment_facts() if ctx else member_environment_facts()
+                    )
                 tpl = templates.get(ref)
                 if tpl is None:
                     raise ValueError(
@@ -375,8 +403,7 @@ class TeamsDispatcher(SubDispatcher):
                 return kwargs
 
             members = [
-                TeamMember(**_member_kwargs(m_spec))
-                for m_spec in (raw.get("members") or [])
+                TeamMember(**_member_kwargs(m_spec)) for m_spec in (raw.get("members") or [])
             ]
             for m in members:
                 if m.model_tier not in VALID_MODEL_TIERS:
@@ -557,7 +584,9 @@ class TeamsDispatcher(SubDispatcher):
             # Issue #859: enforce the cumulative per-member budget BEFORE the
             # dispatch — a member at/over its declared budget_tokens gets a
             # typed budget_exhausted rejection instead of another silent run.
-            _ledger = self._spend_ledger()
+            # Issue #878: read the merged view — lead-path dispatches charge
+            # only the harness ledger; the gate must see that spend too.
+            _ledger = self._merged_spend()
             _key = self._spend_key(team_rt.definition.name, member.name)
             _spent = int(_ledger.get(_key, 0))
             if member.budget_tokens > 0 and _spent >= member.budget_tokens:
@@ -592,7 +621,10 @@ class TeamsDispatcher(SubDispatcher):
                     raise ValueError("handoff verification failed: " + detail)
             model = member_model(team_rt, member.name)
             result = await team_rt.run_member(
-                member, str(params.get("task_id", "") or ""), brief, _pin_model(self._agent_fn(), model)
+                member,
+                str(params.get("task_id", "") or ""),
+                brief,
+                _pin_model(self._agent_fn(), model),
             )
         except Exception as e:
             return self._error(e)
@@ -623,13 +655,14 @@ class TeamsDispatcher(SubDispatcher):
             result.tokens_spent,
         )
         # Issue #859: charge the run's tokens to the cumulative member ledger
-        # so the pre-flight check above binds across dispatches.
-        _ledger[_key] = _spent + int(getattr(result, "tokens_spent", 0) or 0)
-        _budget_spent = _ledger[_key]
+        # so the pre-flight check above binds across dispatches. Issue #878:
+        # _ledger is the merged VIEW (a copy) — the charge must land on the
+        # dispatcher's own ledger, seeded with the merged baseline (_spent =
+        # max of both ledgers) so it stays monotonic against the harness.
+        self._spend_ledger()[_key] = _spent + int(getattr(result, "tokens_spent", 0) or 0)
+        _budget_spent = _spent + int(getattr(result, "tokens_spent", 0) or 0)
         _budget_remaining = (
-            max(0, member.budget_tokens - _budget_spent)
-            if member.budget_tokens > 0
-            else None
+            max(0, member.budget_tokens - _budget_spent) if member.budget_tokens > 0 else None
         )
         # #778: tier provenance surfaced in the dispatch payload so the
         # studio UI can show why a member ran cheap/strong. Mirrors the
@@ -1039,9 +1072,7 @@ class TeamsDispatcher(SubDispatcher):
                 # keys ("lead", name); filter them out before sorting so the
                 # two key shapes never get compared (and dict entries never
                 # reach the .lifecycle read below).
-                for k, v in sorted(
-                    (i for i in self._registry().items() if isinstance(i[0], str))
-                )
+                for k, v in sorted((i for i in self._registry().items() if isinstance(i[0], str)))
             ],
         }
 
@@ -1228,7 +1259,9 @@ class TeamsDispatcher(SubDispatcher):
                     # awaited task contract (tests) surfaces LeadStoppedError.
                     logger.info(
                         "teams.lead stopped team=%s lead=%s: %s",
-                        team_rt.definition.name, lead.lead_id, e,
+                        team_rt.definition.name,
+                        lead.lead_id,
+                        e,
                     )
                     raise
                 finally:
@@ -1486,7 +1519,9 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             name = str(team_rt.definition.name)
-            ledger = self._spend_ledger()
+            # Issue #878: merged view — harness ledger (lead-path charges)
+            # and dispatcher ledger (teams.run_member charges) take the max.
+            ledger = self._merged_spend()
             spend = {
                 member: int(ledger.get((team, member), 0) or 0)
                 for (team, member) in ledger
