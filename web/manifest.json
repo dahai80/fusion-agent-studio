@@ -42,8 +42,8 @@
     },
     {
       "route": "/aiagent",
-      "title": "AI 助手",
-      "title_en": "Composer",
+      "title": "委托 · AI 助手",
+      "title_en": "Delegate · Composer",
       "layer": "dev",
       "tier": "primary",
       "landmark": "Run · Delegate"
@@ -66,16 +66,16 @@
     },
     {
       "route": "/chat",
-      "title": "对话",
-      "title_en": "Chat",
+      "title": "委托 · 对话",
+      "title_en": "Delegate · Chat",
       "layer": "dev",
       "tier": "primary",
       "landmark": "Run · Delegate"
     },
     {
       "route": "/marketplace",
-      "title": "市场",
-      "title_en": "Marketplace",
+      "title": "能力市场",
+      "title_en": "Capabilities",
       "layer": "prod",
       "tier": "primary",
       "landmark": "Spaces"

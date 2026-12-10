@@ -102,7 +102,7 @@ export function MarketplacePage() {
         <div>
             <PageHeader
                 // i18n: user-facing
-                title={t('市场', 'Marketplace')}
+                title={t('能力市场', 'Capabilities')}
                 // i18n: user-facing
                 subtitle={t(`${rows.length} 个条目`, `${rows.length} entries`)}
             />
