@@ -36,6 +36,14 @@ class TokenBudget:
     # remainder: spent_tokens = prompt + completion - cached. The raw
     # prompt/completion counters stay unmodified for reporting.
     cached_tokens: int = 0
+    # Issue #878: raw-token workload guardrail, independent of the cost
+    # metering above. 0 = off. When set, the run stops once the RAW
+    # cumulative prompt+completion (cache ignored) reaches this cap — a
+    # high cache-hit run (measured 88.8% on a real member run) can burn
+    # ~9x its metered cap in raw tokens, which is exactly the turn-burning
+    # waste a member budget_tokens exists to stop. The cost metering
+    # semantics (#863) are unchanged.
+    raw_max_tokens: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -45,6 +53,7 @@ class TokenBudget:
             "completion_tokens": self.completion_tokens,
             "reasoning_tokens": self.reasoning_tokens,
             "cached_tokens": self.cached_tokens,
+            "raw_max_tokens": self.raw_max_tokens,
             "pricing": self.pricing,
             "day_max_tokens": self.day_max_tokens,
             "day_spent_tokens": self.day_spent_tokens,
@@ -62,6 +71,7 @@ class TokenBudget:
             completion_tokens=data.get("completion_tokens", 0),
             reasoning_tokens=data.get("reasoning_tokens", 0),
             cached_tokens=data.get("cached_tokens", 0),
+            raw_max_tokens=data.get("raw_max_tokens", 0),
             pricing=data.get("pricing", dict(_DEFAULT_PRICING)),
             day_max_tokens=data.get("day_max_tokens", 0),
             day_spent_tokens=data.get("day_spent_tokens", 0),

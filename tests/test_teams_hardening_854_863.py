@@ -43,6 +43,21 @@ def _kernel_member_fields() -> set:
     return set(inspect.signature(TeamMember).parameters)
 
 
+def _kernel_has_member_ledger() -> bool:
+    # Issue #878 dual-ledger merge reads TeamRuntime._member_spent /
+    # member_spend(), added to fusion-harness after the 0.41 PyPI pin.
+    # The dispatcher feature-detects; these tests skip on older kernels.
+    from fusion_harness.team_runtime import TeamRuntime
+
+    return hasattr(TeamRuntime, "_member_spent") and hasattr(TeamRuntime, "member_spend")
+
+
+_requires_member_ledger = pytest.mark.skipif(
+    not _kernel_has_member_ledger(),
+    reason="fusion-harness TeamRuntime lacks _member_spent (pre-0.42 pin)",
+)
+
+
 class TestMemberSpecPassthrough:
     async def test_member_max_turns_passthrough(self, daemon):
         fields = _kernel_member_fields()
@@ -257,6 +272,54 @@ class TestAttachWiring:
         daemon._attach_mlx_client()
         daemon._detach_mlx_client()
         assert daemon.mlx_client is None
+
+
+class TestMergedSpendLedger:
+    # Issue #878 (dual-ledger split): lead-path dispatches charge only the
+    # harness TeamRuntime ledger; teams.run_member charges the dispatcher
+    # ledger. teams.spend and the #859 gate must see the max of both.
+    @_requires_member_ledger
+    async def test_spend_merges_harness_ledger(self, daemon):
+        rt, _ = _runtime()
+        daemon._get_runtime = lambda: rt
+        await _run(daemon, "teams.register", {"definition": _definition()})
+        team_rt = rt.teams_registry["pair"]
+        dispatcher = daemon._get_handler("teams.spend").__self__
+        dispatcher._spend_ledger()[("pair", "worker-a")] = 100
+        team_rt._member_spent["worker-a"] = 500
+        team_rt._member_spent["worker-b"] = 200
+        res = await _run(daemon, "teams.spend", {"team": "pair"})
+        assert res["status"] == "ok", res
+        assert res["spend"]["worker-a"] == 500  # max(harness 500, dispatcher 100)
+        assert res["spend"]["worker-b"] == 200
+
+    @_requires_member_ledger
+    async def test_gate_rejects_on_harness_ledger_spend(self, daemon):
+        rt, _ = _runtime()
+        daemon._get_runtime = lambda: rt
+        await _run(daemon, "teams.register", {"definition": _definition()})
+        team_rt = rt.teams_registry["pair"]
+        team_rt._member_spent["worker-a"] = 40000  # == budget_tokens
+        res = await _run(
+            daemon,
+            "teams.run_member",
+            {"team": "pair", "member": "worker-a", "task": "t", "brief": {}},
+        )
+        assert res.get("error") or res.get("status") == "error", res
+
+    async def test_tolerates_harness_without_accessor(self, daemon):
+        rt, _ = _runtime()
+        daemon._get_runtime = lambda: rt
+        await _run(daemon, "teams.register", {"definition": _definition()})
+        team_rt = rt.teams_registry["pair"]
+        if hasattr(type(team_rt), "member_spend"):
+            # simulate an older harness without the accessor
+            team_rt.member_spend = None
+        dispatcher = daemon._get_handler("teams.spend").__self__
+        dispatcher._spend_ledger()[("pair", "worker-a")] = 300
+        res = await _run(daemon, "teams.spend", {"team": "pair"})
+        assert res["status"] == "ok", res
+        assert res["spend"] == {"worker-a": 300}
 
 
 class TestTeamsListRegistryFilter:

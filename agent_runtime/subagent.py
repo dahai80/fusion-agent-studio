@@ -785,6 +785,11 @@ class SubAgentRunner:
         budget: TokenBudget | None = None
         if spec.budget_tokens > 0:
             budget = TokenBudget(max_tokens=spec.budget_tokens)
+            # Issue #878: member budget_tokens is a workload guardrail —
+            # meter it in RAW tokens (cache ignored). The cost metering
+            # stays uncached-only (#863); without the raw cap an 88%-cache
+            # run burned 1.43M raw tokens against a 400k budget.
+            budget.raw_max_tokens = spec.budget_tokens
             sub_runtime._default_token_budget = budget
 
         graph = self._build_graph(spec, model)

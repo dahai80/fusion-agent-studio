@@ -37,8 +37,8 @@ class MockMLXClient:
         self.responses = []
         self.last_tools = None
 
-    def add_response(self, content: str, tool_calls: list | None = None):
-        self.responses.append({"content": content, "tool_calls": tool_calls or []})
+    def add_response(self, content: str, tool_calls: list | None = None, usage: dict | None = None):
+        self.responses.append({"content": content, "tool_calls": tool_calls or [], "usage": usage})
 
     async def chat(self, model, messages, tools=None, temperature=0.7, max_tokens=4096, **kwargs):
         self.call_count += 1
@@ -50,7 +50,11 @@ class MockMLXClient:
         resp = self.responses.pop(0)
         from server.fusion_mlx_client import LLMResponse
 
-        return LLMResponse(content=resp["content"], tool_calls=resp["tool_calls"])
+        return LLMResponse(
+            content=resp["content"],
+            tool_calls=resp["tool_calls"],
+            usage=resp.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0},
+        )
 
 
 @pytest.fixture
@@ -198,6 +202,155 @@ class TestAgentRuntime:
         # 1 initial + 2 loop iters = 3 calls, then cap reached and graph advances
         assert mlx_client.call_count == 3
         assert any(e.type == AgentEventType.END for e in events)
+
+    async def test_agent_loop_token_budget_stops_before_next_call(self, mlx_client, tool_registry):
+        # Issue #878: the budget gate lived only on the outer node loop; a
+        # run looping tools inside a single agent-loop node made LLM calls
+        # unchecked (measured: 400k spec budget, 1.43M actual). Each loop
+        # iteration must stop at the cap before the next LLM call.
+        graph = AgentGraph(name="Agent Loop Budget")
+        graph.add_node("start", NodeConfig(type="start", label="Start"))
+        graph.add_node(
+            "llm",
+            NodeConfig(
+                type="llm",
+                label="LLM",
+                model="test-model",
+                loop_mode="agent",
+                max_loop_iterations=50,
+            ),
+        )
+        graph.add_node("end", NodeConfig(type="end", label="End"))
+        graph.add_edge("start", "llm")
+        graph.add_edge("llm", "end")
+
+        for _ in range(20):
+            mlx_client.add_response(
+                "again",
+                tool_calls=[
+                    {
+                        "id": "c",
+                        "type": "function",
+                        "function": {"name": "mock_tool", "arguments": '{"input": "x"}'},
+                    }
+                ],
+                usage={"prompt_tokens": 900, "completion_tokens": 100, "total_tokens": 1000},
+            )
+
+        from agent_runtime.token_budget import TokenBudget
+
+        runtime = AgentRuntime(mlx_client, tool_registry)
+        budget = TokenBudget(max_tokens=1500)
+        budget.raw_max_tokens = 1500
+        events = []
+        async for event in runtime.execute_graph(graph, "loop", token_budget=budget):
+            events.append(event)
+
+        # Call 1: 1000 spent. Call 2: 2000 spent -> gate trips before call 3.
+        assert mlx_client.call_count == 2
+        assert any(e.type == AgentEventType.TOKEN_BUDGET_EXCEEDED for e in events)
+        assert not any(e.type == AgentEventType.END for e in events)
+
+    async def test_raw_cap_stops_high_cache_hit_run(self, mlx_client, tool_registry):
+        # Issue #878 root cause: cost caps meter the uncached remainder
+        # (#863), so an 88%-cache-hit run burned 1.43M raw tokens against a
+        # 400k budget without tripping. raw_max_tokens stops on RAW spend.
+        graph = AgentGraph(name="Agent Loop Raw Cap")
+        graph.add_node("start", NodeConfig(type="start", label="Start"))
+        graph.add_node(
+            "llm",
+            NodeConfig(
+                type="llm",
+                label="LLM",
+                model="test-model",
+                loop_mode="agent",
+                max_loop_iterations=50,
+            ),
+        )
+        graph.add_node("end", NodeConfig(type="end", label="End"))
+        graph.add_edge("start", "llm")
+        graph.add_edge("llm", "end")
+
+        for _ in range(20):
+            mlx_client.add_response(
+                "again",
+                tool_calls=[
+                    {
+                        "id": "c",
+                        "type": "function",
+                        "function": {"name": "mock_tool", "arguments": '{"input": "x"}'},
+                    }
+                ],
+                usage={
+                    "prompt_tokens": 9000,
+                    "completion_tokens": 1000,
+                    "total_tokens": 10000,
+                    "prompt_tokens_details": {"cached_tokens": 8000},
+                },
+            )
+
+        from agent_runtime.token_budget import TokenBudget
+
+        runtime = AgentRuntime(mlx_client, tool_registry)
+        budget = TokenBudget(max_tokens=0, raw_max_tokens=15000)
+        events = []
+        async for event in runtime.execute_graph(graph, "loop", token_budget=budget):
+            events.append(event)
+
+        # Per call: raw 10000, metered billable 2000. Raw cap 15000 trips
+        # before call 3 while the metered spend (4000) never trips — the
+        # metered cap alone would have let this run continue.
+        assert mlx_client.call_count == 2
+        assert any(e.type == AgentEventType.TOKEN_BUDGET_EXCEEDED for e in events)
+        # The metered-vs-raw split needs a funnel that discounts cached
+        # prompt tokens (#863); funnels at the 0.41 PyPI pin bill raw, so
+        # spent_tokens there equals raw spend. The raw-cap trip above is
+        # version-independent and always asserted.
+        import fusion_harness.funnels as _funnels
+
+        if hasattr(_funnels, "billable_prompt_tokens"):
+            assert budget.spent_tokens < 15000
+
+    async def test_agent_loop_without_budget_runs_to_tool_cap(self, mlx_client, tool_registry):
+        # No token_budget -> the agent-loop gate is a no-op; behavior must
+        # match the pre-#878 max_iterations path.
+        graph = AgentGraph(name="Agent Loop No Budget")
+        graph.add_node("start", NodeConfig(type="start", label="Start"))
+        graph.add_node(
+            "llm",
+            NodeConfig(
+                type="llm",
+                label="LLM",
+                model="test-model",
+                loop_mode="agent",
+                max_loop_iterations=2,
+            ),
+        )
+        graph.add_node("end", NodeConfig(type="end", label="End"))
+        graph.add_edge("start", "llm")
+        graph.add_edge("llm", "end")
+
+        for _ in range(10):
+            mlx_client.add_response(
+                "again",
+                tool_calls=[
+                    {
+                        "id": "c",
+                        "type": "function",
+                        "function": {"name": "mock_tool", "arguments": '{"input": "x"}'},
+                    }
+                ],
+                usage={"prompt_tokens": 900, "completion_tokens": 100, "total_tokens": 1000},
+            )
+
+        runtime = AgentRuntime(mlx_client, tool_registry)
+        events = []
+        async for event in runtime.execute_graph(graph, "loop"):
+            events.append(event)
+
+        assert mlx_client.call_count == 3
+        assert any(e.type == AgentEventType.END for e in events)
+        assert not any(e.type == AgentEventType.TOKEN_BUDGET_EXCEEDED for e in events)
 
     async def test_execute_with_invalid_tool_json(self, mlx_client, tool_registry, simple_graph):
         mlx_client.add_response(
