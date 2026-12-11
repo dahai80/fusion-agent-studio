@@ -108,10 +108,40 @@ await rpc("telemetry.session_slo_export", {"path": "/tmp/slo.jsonl"})
 
 追加一行带 `schema: 1` 的 JSONL，供 `fusion-bench` 读取；不传 `path` 时用 `FUSION_SLO_BASELINE_PATH`。
 
+## 7. 团队：预算护栏与任务前置条件（#887/#888）
+
+**预算护栏（#887）**：成员累计 spend 达到 `budget_tokens` 后——
+
+- 成员的 subagent run 若被 token budget 截断，会补发 checkpoint report（保留最后一次 assistant 文本或固定骨架），report 不再为空，`partial=True` 且 `warning` 标注 `stopped by token budget at turn N`。
+- lead 的 verdict roster 自动排除已到预算的成员；全部成员到预算时 lead 立即停止并 block 任务板，不再空转烧 verdict 轮次、不触发 circuit breaker 误停。
+
+**任务前置条件（#888）**：`teams.run_member` 支持 `preconditions` 参数，任务可写在 `task.metadata.preconditions`（lead 派发路径同样生效）。探针在成员看到 prompt 之前由 harness 确定性执行，失败即 defer：不派发、不记账、记录 `dispatch deferred: precondition ... failed` 日志，可选附带 wakeup 规则。
+
+```python
+# RPC 路径：port 被占用（宿主机忙）时 defer 并预约下次窗口
+await rpc("teams.run_member", {
+    "team": "ops", "member": "validator", "task_id": "ops-t1",
+    "brief": {"objective": "validate", "token_budget": 4000,
+              "output_format": "report", "tool_guidance": "no tools",
+              "boundaries": "task scope only", "concurrency": 1, "depth": 1},
+    "preconditions": [{"kind": "port_free", "port": 11555, "on_fail": "defer"}],
+    "wakeup": {"kind": "at", "at": 1765400000},
+})
+# 返回 {"status": "deferred", "reason_code": "precondition_failed", ...}
+
+# lead 路径：任务 metadata 携带同样的 preconditions 列表
+await rpc("teams.add_task", {
+    "team": "ops", "title": "quiet-window validation",
+    "metadata": {"preconditions": [{"kind": "port_free", "port": 11555}]}
+})
+```
+
+当前支持一种探针（`port_free`，TCP LISTEN 探测）与一种 on_fail 策略（`defer`）；未知 kind / on_fail 显式报错。
+
 ## 验证
 
 ```bash
-pytest tests/test_issue_390_memory_persona_protocol.py tests/test_issue_386_387_389_canvas_slo_team.py -v
+pytest tests/test_issue_390_memory_persona_protocol.py tests/test_issue_386_387_389_canvas_slo_team.py tests/test_issue_887_budget_report.py tests/test_issue_888_preconditions.py -v
 ruff check agent_runtime tools server tests
 ```
 

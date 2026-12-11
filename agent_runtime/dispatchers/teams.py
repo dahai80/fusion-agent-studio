@@ -571,11 +571,55 @@ class TeamsDispatcher(SubDispatcher):
 
     # ---------- member execution ----------
 
+    def _deferred_run_member(self, team_rt, params: dict, failed: dict, detail: str) -> dict:
+        # Issue #888: fail-visible defer — the dispatch is skipped, the
+        # member ledger is not charged, and an optional wakeup rule (from
+        # the precondition spec or the top-level params) is recorded on the
+        # task so the run can be rescheduled for the next window.
+        task_id = str(params.get("task_id", "") or "")
+        wakeup = None
+        rule = dict(failed.get("wakeup") or params.get("wakeup") or {})
+        if rule:
+            if not task_id:
+                return self._error(ValueError("defer wakeup rule requires task_id"))
+            try:
+                wakeup = team_rt.add_wakeup(task_id, rule)
+            except Exception as e:
+                return self._error(e)
+        logger.info(
+            "dispatch deferred: precondition %s team=%s member=%s task=%s",
+            detail,
+            team_rt.definition.name,
+            params.get("member"),
+            task_id or "-",
+        )
+        return {
+            "status": "deferred",
+            "reason_code": "precondition_failed",
+            "precondition": failed,
+            "detail": detail,
+            "task_id": task_id,
+            "team": team_rt.definition.name,
+            "member": str(params.get("member", "") or ""),
+            "wakeup": wakeup,
+        }
+
     async def _handle_run_member(self, params: dict) -> dict:
         from fusion_harness.spawn_protocol import SpawnBrief, validate_brief
 
         try:
             team_rt = self._require_team(params)
+            # Issue #888: deterministic preconditions run BEFORE the member
+            # ever sees the prompt — "is the quiet window open" is a port
+            # probe, not a model judgment. A failed precondition defers the
+            # dispatch (no run, no member charge, optional wakeup rule).
+            preconditions = params.get("preconditions")
+            if preconditions:
+                from ..task_preconditions import evaluate_preconditions
+
+                failed, detail = evaluate_preconditions(preconditions)
+                if failed is not None:
+                    return self._deferred_run_member(team_rt, params, failed, detail)
             brief, member = validate_member_constraints(
                 team_rt.definition,
                 str(params.get("member", "") or ""),
