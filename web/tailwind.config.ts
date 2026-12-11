@@ -6,5 +6,5 @@ import type { Config } from 'tailwindcss';
 // config carries the singular form — do not copy it.)
 export default {
     presets: [fusionPreset as Config],
-    content: ['./index.html', './src/**/*.{ts,tsx}'],
+    content: ['./index.html', './src/**/*.{ts,tsx}', './vendor/@fusion/web-ui/src/**/*.{ts,tsx}'],
 } satisfies Config;
