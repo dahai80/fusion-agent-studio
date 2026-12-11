@@ -12,7 +12,8 @@ export const STUDIO_TABS: Array<{ key: string; label: string; labelEn: string; h
     // i18n: user-facing
     { key: 'builder', label: '构建', labelEn: 'Build', href: '#/builder' },
     // i18n: user-facing
-    { key: 'aiagent', label: '对话', labelEn: 'Composer', href: '#/aiagent' },
+    // i18n: user-facing (#881: entry modes of the unified Ask/Delegate surface)
+    { key: 'aiagent', label: '委托 · AI 助手', labelEn: 'Delegate · Composer', href: '#/aiagent' },
     { key: 'agents', label: 'Agents', labelEn: 'Agents', href: '#/agents' },
     // i18n: user-facing
     { key: 'runs', label: '运行', labelEn: 'Runs', href: '#/runs' },
@@ -51,11 +52,13 @@ export const STUDIO_TABS: Array<{ key: string; label: string; labelEn: string; h
     // i18n: user-facing
     { key: 'skills', label: '技能', labelEn: 'Skills', href: '#/skills' },
     // i18n: user-facing
-    { key: 'marketplace', label: '市场', labelEn: 'Marketplace', href: '#/marketplace' },
+    // i18n: user-facing (#881: Marketplace and cowork /capabilities are one concept)
+    { key: 'marketplace', label: '能力市场', labelEn: 'Capabilities', href: '#/marketplace' },
     // i18n: user-facing
     { key: 'review', label: '评审包', labelEn: 'Review', href: '#/review' },
     // i18n: user-facing
-    { key: 'chat', label: '聊天', labelEn: 'Chat', href: '#/chat' },
+    // i18n: user-facing (#881: entry modes of the unified Ask/Delegate surface)
+    { key: 'chat', label: '委托 · 聊天', labelEn: 'Delegate · Chat', href: '#/chat' },
 ];
 
 const PRIMARY_KEYS = new Set(['home', 'builder', 'aiagent', 'agents', 'runs', 'canvas']);

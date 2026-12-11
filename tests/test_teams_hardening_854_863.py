@@ -43,6 +43,21 @@ def _kernel_member_fields() -> set:
     return set(inspect.signature(TeamMember).parameters)
 
 
+def _kernel_has_member_ledger() -> bool:
+    # Issue #878 dual-ledger merge reads TeamRuntime._member_spent /
+    # member_spend(), added to fusion-harness after the 0.41 PyPI pin.
+    # The dispatcher feature-detects; these tests skip on older kernels.
+    from fusion_harness.team_runtime import TeamRuntime
+
+    return hasattr(TeamRuntime, "_member_spent") and hasattr(TeamRuntime, "member_spend")
+
+
+_requires_member_ledger = pytest.mark.skipif(
+    not _kernel_has_member_ledger(),
+    reason="fusion-harness TeamRuntime lacks _member_spent (pre-0.42 pin)",
+)
+
+
 class TestMemberSpecPassthrough:
     async def test_member_max_turns_passthrough(self, daemon):
         fields = _kernel_member_fields()
@@ -142,6 +157,67 @@ class TestPartialRunContract:
         text = await agent_fn(spec, session=_Session())
         assert text == "done"
 
+    async def test_partial_run_charges_tokens_before_raising(self):
+        # Issue #878: a turn-cap partial run must charge the harness session
+        # before raising, or the per-member budget gate (#859) and the
+        # teams.spend ledger (#872) never see the wasted tokens.
+        class _Report:
+            ok = True
+            partial = True
+            report = "tried what I could"
+            tokens_used = 664031
+            error = ""
+
+        class _Runner:
+            async def run(self, sspec):
+                return _Report()
+
+        class _Rt:
+            subagent_runner = _Runner()
+
+        charged: list[int] = []
+
+        class _Session:
+            def record_turn(self, tokens):
+                charged.append(tokens)
+                return "ok"
+
+        agent_fn = make_studio_agent_fn(_Rt())
+        spec = SubagentSpec(name="w", prompt="p", max_turns=8, budget_tokens=5000)
+        with pytest.raises(RuntimeError, match="turn cap"):
+            await agent_fn(spec, session=_Session())
+        assert charged == [664031]
+
+    async def test_failed_run_charges_tokens_before_raising(self):
+        # Issue #878: a failed run (report.ok=False) must also charge — dead
+        # runs are exactly the spend the budget gate exists to catch.
+        class _Report:
+            ok = False
+            partial = False
+            report = ""
+            tokens_used = 15000
+            error = "boom"
+
+        class _Runner:
+            async def run(self, sspec):
+                return _Report()
+
+        class _Rt:
+            subagent_runner = _Runner()
+
+        charged: list[int] = []
+
+        class _Session:
+            def record_turn(self, tokens):
+                charged.append(tokens)
+                return "ok"
+
+        agent_fn = make_studio_agent_fn(_Rt())
+        spec = SubagentSpec(name="w", prompt="p", max_turns=8, budget_tokens=5000)
+        with pytest.raises(RuntimeError, match="failed"):
+            await agent_fn(spec, session=_Session())
+        assert charged == [15000]
+
 
 def _llm_transport(captured: list[dict]):
     def handler(request: httpx.Request) -> httpx.Response:
@@ -202,6 +278,7 @@ class TestMergedSpendLedger:
     # Issue #878 (dual-ledger split): lead-path dispatches charge only the
     # harness TeamRuntime ledger; teams.run_member charges the dispatcher
     # ledger. teams.spend and the #859 gate must see the max of both.
+    @_requires_member_ledger
     async def test_spend_merges_harness_ledger(self, daemon):
         rt, _ = _runtime()
         daemon._get_runtime = lambda: rt
@@ -216,6 +293,7 @@ class TestMergedSpendLedger:
         assert res["spend"]["worker-a"] == 500  # max(harness 500, dispatcher 100)
         assert res["spend"]["worker-b"] == 200
 
+    @_requires_member_ledger
     async def test_gate_rejects_on_harness_ledger_spend(self, daemon):
         rt, _ = _runtime()
         daemon._get_runtime = lambda: rt

@@ -149,7 +149,7 @@ export function ChatPage() {
         <div>
             <PageHeader
                 // i18n: user-facing
-                title={t('对话', 'Chat')}
+                title={t('委托 · 对话', 'Delegate · Chat')}
                 // i18n: user-facing
                 subtitle={t(`${sessions.length} 个会话`, `${sessions.length} sessions`)}
                 actions={

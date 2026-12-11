@@ -302,7 +302,14 @@ class TestAgentRuntime:
         # metered cap alone would have let this run continue.
         assert mlx_client.call_count == 2
         assert any(e.type == AgentEventType.TOKEN_BUDGET_EXCEEDED for e in events)
-        assert budget.spent_tokens < 15000
+        # The metered-vs-raw split needs a funnel that discounts cached
+        # prompt tokens (#863); funnels at the 0.41 PyPI pin bill raw, so
+        # spent_tokens there equals raw spend. The raw-cap trip above is
+        # version-independent and always asserted.
+        import fusion_harness.funnels as _funnels
+
+        if hasattr(_funnels, "billable_prompt_tokens"):
+            assert budget.spent_tokens < 15000
 
     async def test_agent_loop_without_budget_runs_to_tool_cap(self, mlx_client, tool_registry):
         # No token_budget -> the agent-loop gate is a no-op; behavior must

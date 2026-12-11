@@ -378,7 +378,7 @@ export function AiAgentPage() {
 
     return (
         <div>
-            <PageHeader title={t('Composer', 'Composer')} />
+            <PageHeader title={t('委托 · AI 助手', 'Delegate · Composer')} />
             <div className="px-4 pt-3">
                 {loading && attempt === 0 && agents.length === 0 ? (
                     <SkeletonLines rows={3} />
