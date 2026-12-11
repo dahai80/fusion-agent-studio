@@ -83,7 +83,17 @@ class TestDispatcherPreconditions:
         assert res["reason_code"] == "precondition_failed"
         assert str(busy_port) in res["detail"]
         assert res["wakeup"] is None
-        assert team_rt.member_spend().get("worker-a", 0) == 0, "deferred dispatch must not charge"
+        # Version-independent not-charged check: the dispatcher ledger is
+        # what run_member charges; harness member_spend() only exists on
+        # kernels newer than the 0.41 PyPI pin.
+        dispatcher = daemon._get_handler("teams.spend").__self__
+        assert dispatcher._spend_ledger().get(("pair", "worker-a"), 0) == 0, (
+            "deferred dispatch must not charge"
+        )
+        if hasattr(team_rt, "member_spend"):
+            assert team_rt.member_spend().get("worker-a", 0) == 0, (
+                "deferred dispatch must not charge"
+            )
         task = team_rt._tasks[task_id]
         assert task.status == "todo", "deferred task stays pickable"
 

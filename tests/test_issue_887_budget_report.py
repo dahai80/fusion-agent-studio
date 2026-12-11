@@ -37,6 +37,21 @@ def _heavy(content=""):
     )
 
 
+def _kernel_has_member_ledger() -> bool:
+    # CI pins fusion-harness >=0.35.0,<0.42; TeamRuntime._member_spent (the
+    # harness-side spend ledger the lead roster reads) only exists on newer
+    # kernels. The product code feature-detects; these tests skip on 0.41.
+    from fusion_harness.team_runtime import TeamRuntime
+
+    return hasattr(TeamRuntime, "_member_spent")
+
+
+_requires_member_ledger = pytest.mark.skipif(
+    not _kernel_has_member_ledger(),
+    reason="fusion-harness TeamRuntime lacks _member_spent (pre-0.42 pin)",
+)
+
+
 @pytest.fixture
 def daemon(tmp_path):
     from agent_runtime.daemon_server import DaemonServer
@@ -137,6 +152,7 @@ async def _lead_setup(daemon, spent):
     return rt, team_rt
 
 
+@_requires_member_ledger
 class TestLeadRosterExcludesCapped:
     @pytest.mark.asyncio
     async def test_all_members_capped_stops_before_dispatch(self, daemon, tmp_path, monkeypatch):
