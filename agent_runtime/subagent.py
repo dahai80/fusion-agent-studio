@@ -818,9 +818,15 @@ class SubAgentRunner:
         report_text = self._extract_report_text(sub_ctx, seeded_count)
         error_text = sub_ctx.error
         ok = not error_text
-        if budget is not None and any(
+        # #887: a budget stop used to return ok=True with report_len=0 —
+        # the harness classified the dispatch as "capped", the lead learned
+        # only "it failed", and partial work stayed invisible. A budget stop
+        # is a partial completion: recover a checkpoint report from the
+        # in-memory transcript before returning.
+        budget_capped = budget is not None and any(
             e.type == AgentEventType.TOKEN_BUDGET_EXCEEDED for e in events
-        ):
+        )
+        if budget_capped:
             ok = True
             logger.info(
                 "subagent stopped by token budget name=%s spent=%d cap=%d",
@@ -828,7 +834,9 @@ class SubAgentRunner:
                 budget.spent_tokens,
                 budget.max_tokens,
             )
-        partial = str(getattr(sub_ctx, "stop_reason", "") or "") == "max_iterations"
+        partial = (
+            str(getattr(sub_ctx, "stop_reason", "") or "") == "max_iterations" or budget_capped
+        )
         if partial and not report_text:
             # #640: a run that exhausted its budget after writing
             # deliverables to disk still loses its report — reserve one
@@ -862,11 +870,37 @@ class SubAgentRunner:
             # warning so operators can tell this from a clean finish.
             ok = True
             error_text = ""
-            warning = "max turns reached, report-only completion"
+            warning = (
+                "report-only completion after token budget stop"
+                if budget_capped
+                else "max turns reached, report-only completion"
+            )
             logger.info(
                 "subagent report-only completion name=%s turns=%d report_len=%d",
                 spec.name,
                 turns,
+                len(report_text),
+            )
+        elif budget_capped:
+            # #887: budget stop with a short/absent report still needs a
+            # visible marker — the lead's verdict reads only the summary.
+            warning = (
+                f"stopped by token budget at turn {turns}/{spec.max_turns} "
+                f"({tokens_used} tokens, report_len={len(report_text)})"
+            )
+        if budget_capped and not report_text:
+            # #887: last-resort checkpoint skeleton — never return a bare
+            # empty report on a budget stop; the cap numbers themselves are
+            # actionable ("next step: raise budget_tokens or resume").
+            report_text = (
+                f"[checkpoint] stopped by token budget: spent {tokens_used}/"
+                f"{spec.budget_tokens} tokens over {turns} turns; no final "
+                "report was produced. Partial progress is in the run "
+                "transcript; raise budget_tokens or resume the run to continue."
+            )
+            logger.info(
+                "subagent budget checkpoint report name=%s report_len=%d",
+                spec.name,
                 len(report_text),
             )
         logger.info(

@@ -283,16 +283,46 @@ class TeamLead:
             if not isinstance(step.get("depends_on", []), list):
                 raise ValueError("depends_on must be a list")
 
+    def _budget_eligible_members(self) -> list:
+        # Issue #887: a member whose cumulative spend already reached
+        # budget_tokens is a guaranteed #859 gate rejection — dispatching it
+        # burns a verdict round and feeds the circuit breaker. Exclude
+        # at/over-budget members from the roster the verdict prompt sees;
+        # the pick becomes knowably impossible before any dispatch.
+        members = list(self.team_rt.definition.members)
+        getter = getattr(self.team_rt, "member_spend", None)
+        spend: dict = {}
+        if getter is not None:
+            try:
+                spend = getter() or {}
+            except Exception as e:
+                logger.warning("lead member_spend probe failed: %s", e)
+                return members
+        eligible = []
+        for m in members:
+            cap = int(getattr(m, "budget_tokens", 0) or 0)
+            spent = int(spend.get(m.name, 0) or 0)
+            if cap > 0 and spent >= cap:
+                logger.info(
+                    "lead roster excludes capped member=%s spent=%d cap=%d",
+                    m.name,
+                    spent,
+                    cap,
+                )
+                continue
+            eligible.append(m)
+        return eligible
+
     async def progress_verdict_call(self, ledger: dict, last_result: str) -> dict:
         # Issue #860: names alone made the lead funnel every dispatch to one
         # member; give the verdict LLM each member's role so next_speaker can
         # actually match the work to the right specialist. next_speaker stays
         # a bare name (validated against the roster below), so roles travel
-        # in a separate line.
-        roster = ", ".join(m.name for m in self.team_rt.definition.members)
-        roles = "\n".join(
-            f"- {m.name}: {m.role}" for m in self.team_rt.definition.members
-        )
+        # in a separate line. Issue #887: capped members are not on the
+        # roster at all — picking one fails validation before dispatch.
+        members = self._budget_eligible_members()
+        roster = ", ".join(m.name for m in members)
+        roles = "\n".join(f"- {m.name}: {m.role}" for m in members)
         prompt = PROGRESS_LEDGER_PROMPT.format(
             roster=roster + "\n\nMember roles (pick next_speaker by role fit):\n" + roles,
             ledger=json.dumps(ledger, ensure_ascii=False),
@@ -300,7 +330,7 @@ class TeamLead:
             last_result=last_result[:1000] or "(none yet)",
             n_stalls=self.n_stalls,
         )
-        member_names = {m.name for m in self.team_rt.definition.members}
+        member_names = {m.name for m in members}
         last_err = None
         for _ in range(_MAX_JSON_RETRIES):
             content = await self._call(prompt, "progress_verdict", self.round)
@@ -371,6 +401,44 @@ class TeamLead:
             if all(dep in done for dep in t.blocked_by):
                 return t
         return None
+
+    def _defer_if_precondition_failed(self, task, member_name: str) -> bool:
+        # Issue #888: deterministic dispatch gate — see the run-loop comment.
+        # Returns True when the dispatch was deferred (no run, no charge).
+        if task is None:
+            return False
+        preconditions = (task.metadata or {}).get("preconditions")
+        if not preconditions:
+            return False
+        from .task_preconditions import evaluate_preconditions
+
+        failed, detail = evaluate_preconditions(preconditions)
+        if failed is None:
+            return False
+        rule = dict(failed.get("wakeup") or {})
+        if rule:
+            try:
+                stored = self.team_rt.add_wakeup(task.id, rule)
+                logger.info(
+                    "lead defer wakeup task=%s wake=%s kind=%s",
+                    task.id,
+                    stored.get("wake_id"),
+                    stored.get("kind"),
+                )
+            except Exception as e:
+                logger.warning("lead defer wakeup failed task=%s: %s", task.id, e)
+        self.vlog.append(
+            "dispatch_deferred",
+            self.round,
+            {"member": member_name, "task": task.id, "precondition": failed, "detail": detail},
+        )
+        logger.info(
+            "dispatch deferred: precondition %s member=%s task=%s",
+            detail,
+            member_name,
+            task.id,
+        )
+        return True
 
     def _force_done(self, tid: str) -> None:
         # Kernel whitelist has no todo -> done edge; route through in_progress.
@@ -450,6 +518,18 @@ class TeamLead:
                 ]
                 if not active:
                     return await self._complete(goal, "board drained", ledger)
+                # Issue #887: every member at/over budget means every
+                # dispatch is a guaranteed gate rejection — stop visibly
+                # instead of burning three verdict rounds into the breaker.
+                if not self._budget_eligible_members():
+                    self._block_board(
+                        "all members at/over token budget — raise member "
+                        "budget_tokens or re-register the team to reset spend"
+                    )
+                    raise LeadError(
+                        "lead stopped: all team members are at/over their "
+                        "token budget; no dispatchable member remains"
+                    )
                 verdict = await self.progress_verdict_call(ledger, last_result)
                 self.last_verdict = verdict
                 self.vlog.append("verdict", self.round, verdict)
@@ -499,6 +579,17 @@ class TeamLead:
                         self.vlog.append(
                             "replan", self.round, {"replan_count": self.replan_count}
                         )
+                    self.round += 1
+                    continue
+                # Issue #888: task-level preconditions are deterministic
+                # probes ("host busy -> defer") — the member model treats
+                # them as optional color, so the harness decides them here,
+                # before the member ever sees the prompt. A failed
+                # precondition defers the dispatch: no run, no charge, and
+                # the failure does not feed the circuit breaker. The task
+                # stays pickable; an optional wakeup rule is recorded on it.
+                deferred = self._defer_if_precondition_failed(task, member.name)
+                if deferred:
                     self.round += 1
                     continue
                 from fusion_harness.spawn_protocol import SpawnBrief
