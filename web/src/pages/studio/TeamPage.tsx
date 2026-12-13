@@ -59,16 +59,16 @@ export function TeamPage() {
                     key: k,
                     label:
                         k === 'swarm'
-                            // i18n: user-facing
-                            ? t('蜂群', 'Swarm')
+                            ? // i18n: user-facing
+                              t('蜂群', 'Swarm')
                             : k === 'plaza'
-                              // i18n: user-facing
-                              ? t('广场', 'Plaza')
+                              ? // i18n: user-facing
+                                t('广场', 'Plaza')
                               : k === 'lead'
-                                // i18n: user-facing
-                                ? t('Lead 调度', 'Lead')
-                                // i18n: user-facing
-                                : t('编排', 'Orchestrate'),
+                                ? // i18n: user-facing
+                                  t('Lead 调度', 'Lead')
+                                : // i18n: user-facing
+                                  t('编排', 'Orchestrate'),
                 }))}
                 active={tab}
                 onChange={setTab}

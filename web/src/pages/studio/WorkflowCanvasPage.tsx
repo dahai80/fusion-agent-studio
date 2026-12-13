@@ -274,6 +274,11 @@ function CanvasInner() {
     // Plan-exit HiTL: exit_plan_mode parks the run pending operator approval
     // (planner.approve_plan_exit / planner.reject_plan_exit).
     const [planExit, setPlanExit] = useState<{ exitId: string; plan: string } | null>(null);
+    // Approval memory ("don't ask again"): per-action remember scope picked
+    // on the pending card; '' = one-shot (default).
+    const [rememberPicks, setRememberPicks] = useState<Record<string, string>>({});
+    // Optional rejection reason for the plan-exit card.
+    const [planExitReason, setPlanExitReason] = useState('');
     // Model-maintained task checklist (todo_write/todo_read tool results) —
     // parsed from the numbered "[x]/[~]/[ ]" render in the tool result.
     const [todoItems, setTodoItems] = useState<string[]>([]);
@@ -851,10 +856,10 @@ function CanvasInner() {
                 setSaveIssues(serverIssues);
                 showToast(
                     serverIssues.length > 0
-                        // i18n: user-facing
-                        ? `${t('已保存', 'Saved')} · ${t('条校验提示', 'validation notes')}: ${serverIssues.length}`
-                        // i18n: user-facing
-                        : t('已保存', 'Saved')
+                        ? // i18n: user-facing
+                          `${t('已保存', 'Saved')} · ${t('条校验提示', 'validation notes')}: ${serverIssues.length}`
+                        : // i18n: user-facing
+                          t('已保存', 'Saved')
                 );
             } catch (e) {
                 // i18n: user-facing
@@ -1130,7 +1135,10 @@ function CanvasInner() {
                     }
                     // Todo checklist: the todo_write/todo_read result renders
                     // the full list as numbered "[x]/[~]/[ ]" lines.
-                    if (kind === 'tool_result' && (data.name === 'todo_write' || data.name === 'todo_read')) {
+                    if (
+                        kind === 'tool_result' &&
+                        (data.name === 'todo_write' || data.name === 'todo_read')
+                    ) {
                         setTodoItems(parseTodoList(String(data.content || '')));
                     }
                     // #484 test sidebar: capture the last node result for inspection.
@@ -1286,11 +1294,20 @@ function CanvasInner() {
     }, [nodeStats]);
 
     const decide = useCallback(
-        async (actionId: string, approve: boolean) => {
+        async (actionId: string, approve: boolean, remember?: string) => {
             try {
-                await rpc(approve ? 'safety.approve' : 'safety.reject', { action_id: actionId });
+                const params: Record<string, unknown> = { action_id: actionId };
+                // Approval memory: '' = one-shot; session|forever materializes
+                // a narrow allow rule server-side.
+                if (approve && remember) params.remember = remember;
+                await rpc(approve ? 'safety.approve' : 'safety.reject', params);
                 // i18n: user-facing
                 showToast(approve ? t('已批准', 'Approved') : t('已拒绝', 'Rejected'));
+                setRememberPicks((prev) => {
+                    const next = { ...prev };
+                    delete next[actionId];
+                    return next;
+                });
                 void refreshGovernance();
             } catch (e) {
                 // i18n: user-facing
@@ -1303,15 +1320,20 @@ function CanvasInner() {
     // Plan-exit HiTL: approve/reject the exit_plan_mode transition. Rejection
     // keeps the run in read-only plan mode; the model refines its plan.
     const decidePlanExit = useCallback(
-        async (exitId: string, approve: boolean) => {
+        async (exitId: string, approve: boolean, reason = '') => {
             try {
+                const params: Record<string, unknown> = { exit_id: exitId };
+                if (!approve && reason.trim()) params.reason = reason.trim();
                 await rpc(
                     approve ? 'planner.approve_plan_exit' : 'planner.reject_plan_exit',
-                    { exit_id: exitId }
+                    params
                 );
                 // i18n: user-facing
-                showToast(approve ? t('计划已批准', 'Plan approved') : t('计划已拒绝', 'Plan rejected'));
+                showToast(
+                    approve ? t('计划已批准', 'Plan approved') : t('计划已拒绝', 'Plan rejected')
+                );
                 setPlanExit(null);
+                setPlanExitReason('');
             } catch (e) {
                 // i18n: user-facing
                 showToast(`${t('审批失败', 'Approval failed')}: ${String(e)}`);
@@ -1518,10 +1540,10 @@ function CanvasInner() {
                 const desc = ops
                     .map((o) =>
                         o.op === 'remove_node'
-                            // i18n: user-facing
-                            ? `${t('删除节点', 'Delete node')} ${String(o.id)}`
-                            // i18n: user-facing
-                            : t('清空画布', 'Clear graph')
+                            ? // i18n: user-facing
+                              `${t('删除节点', 'Delete node')} ${String(o.id)}`
+                            : // i18n: user-facing
+                              t('清空画布', 'Clear graph')
                     )
                     .filter((v, i, a) => a.indexOf(v) === i)
                     .join(', ');
@@ -1817,10 +1839,10 @@ function CanvasInner() {
                         className="w-full rounded border border-border bg-bg px-2 py-1"
                         placeholder={
                             held
-                                // i18n: user-facing
-                                ? t('已持有（仅本次会话）', 'held (session only)')
-                                // i18n: user-facing
-                                : t('仅本次会话保存', 'session only')
+                                ? // i18n: user-facing
+                                  t('已持有（仅本次会话）', 'held (session only)')
+                                : // i18n: user-facing
+                                  t('仅本次会话保存', 'session only')
                         }
                         value={getSecret(selectedNode.id, field.key)}
                         onChange={(e) => {
@@ -1959,8 +1981,7 @@ function CanvasInner() {
                     disabled={selectedIds.length === 0}
                     onClick={groupSelected}
                 >
-                    {/* i18n: user-facing */}
-                    🗂 {t('分组选中节点', 'Group selected nodes')}
+                    {/* i18n: user-facing */}🗂 {t('分组选中节点', 'Group selected nodes')}
                 </button>
                 <button
                     type="button"
@@ -2035,12 +2056,10 @@ function CanvasInner() {
                         disabled={!graphId}
                         onClick={() => void exportGraph()}
                     >
-                        {/* i18n: user-facing */}
-                        ⬇ {t('导出', 'Export')}
+                        {/* i18n: user-facing */}⬇ {t('导出', 'Export')}
                     </button>
                     <label className="flex-1 rounded border border-border px-1 py-0.5 text-[10px] text-center cursor-pointer hover:border-brand">
-                        {/* i18n: user-facing */}
-                        ⬆ {t('导入', 'Import')}
+                        {/* i18n: user-facing */}⬆ {t('导入', 'Import')}
                         <input
                             type="file"
                             accept=".json"
@@ -2054,8 +2073,7 @@ function CanvasInner() {
                     className="w-full rounded border border-border px-2 py-1 text-[10px] hover:border-brand"
                     onClick={() => void openGallery()}
                 >
-                    {/* i18n: user-facing */}
-                    ▦ {t('模板库', 'Templates')}
+                    {/* i18n: user-facing */}▦ {t('模板库', 'Templates')}
                 </button>
                 <button
                     type="button"
@@ -2063,8 +2081,7 @@ function CanvasInner() {
                     disabled={!graphId || saving}
                     onClick={() => setTemplateNameOpen((v) => !v)}
                 >
-                    {/* i18n: user-facing */}
-                    ⇗ {t('存为模板', 'Save as template')}
+                    {/* i18n: user-facing */}⇗ {t('存为模板', 'Save as template')}
                 </button>
                 {templateNameOpen ? (
                     <div className="flex gap-1">
@@ -2115,8 +2132,7 @@ function CanvasInner() {
                         onClick={undo}
                         title="Cmd/Ctrl+Z"
                     >
-                        {/* i18n: user-facing */}
-                        ↶ {t('撤销', 'Undo')}
+                        {/* i18n: user-facing */}↶ {t('撤销', 'Undo')}
                     </button>
                     <button
                         type="button"
@@ -2125,8 +2141,7 @@ function CanvasInner() {
                         onClick={redo}
                         title="Cmd/Ctrl+Shift+Z"
                     >
-                        {/* i18n: user-facing */}
-                        ↷ {t('重做', 'Redo')}
+                        {/* i18n: user-facing */}↷ {t('重做', 'Redo')}
                     </button>
                 </div>
                 <button
@@ -2136,10 +2151,10 @@ function CanvasInner() {
                     onClick={() => setHistoryOpen((v) => !v)}
                 >
                     {historyOpen
-                        // i18n: user-facing
-                        ? t('▾ 版本历史', '▾ Version history')
-                        // i18n: user-facing
-                        : t('▸ 版本历史', '▸ Version history')}
+                        ? // i18n: user-facing
+                          t('▾ 版本历史', '▾ Version history')
+                        : // i18n: user-facing
+                          t('▸ 版本历史', '▸ Version history')}
                 </button>
                 {historyOpen ? (
                     <div className="space-y-0.5">
@@ -2182,10 +2197,10 @@ function CanvasInner() {
                     onClick={() => setRunHistoryOpen((v) => !v)}
                 >
                     {runHistoryOpen
-                        // i18n: user-facing
-                        ? t('▾ 运行历史', '▾ Run history')
-                        // i18n: user-facing
-                        : t('▸ 运行历史', '▸ Run history')}
+                        ? // i18n: user-facing
+                          t('▾ 运行历史', '▾ Run history')
+                        : // i18n: user-facing
+                          t('▸ 运行历史', '▸ Run history')}
                 </button>
                 {runHistoryOpen ? (
                     <div className="space-y-0.5">
@@ -2604,10 +2619,10 @@ function CanvasInner() {
                     onClick={() => setTestOpen((v) => !v)}
                 >
                     {testOpen
-                        // i18n: user-facing
-                        ? t('▾ 测试侧栏', '▾ Test sidebar')
-                        // i18n: user-facing
-                        : t('▸ 测试侧栏', '▸ Test sidebar')}
+                        ? // i18n: user-facing
+                          t('▾ 测试侧栏', '▾ Test sidebar')
+                        : // i18n: user-facing
+                          t('▸ 测试侧栏', '▸ Test sidebar')}
                 </button>
                 {testOpen ? (
                     <div className="space-y-1 rounded border border-border bg-bg-elevated p-2 text-xs">
@@ -2628,8 +2643,8 @@ function CanvasInner() {
                                 title={
                                     selectedId
                                         ? selectedId
-                                        // i18n: user-facing
-                                        : t('先选中一个节点', 'Select a node first')
+                                        : // i18n: user-facing
+                                          t('先选中一个节点', 'Select a node first')
                                 }
                                 onClick={() =>
                                     void runWithStream({ onlyNode: selectedId, input: testInput })
@@ -2742,11 +2757,40 @@ function CanvasInner() {
                                     <div className="text-text-primary">
                                         {String(action.category ?? action.tool ?? 'action')}
                                     </div>
+                                    <select
+                                        className="mt-1 w-full rounded border border-border bg-bg px-1 py-0.5"
+                                        value={rememberPicks[actionId] ?? ''}
+                                        onChange={(e) =>
+                                            setRememberPicks((prev) => ({
+                                                ...prev,
+                                                [actionId]: e.target.value,
+                                            }))
+                                        }
+                                    >
+                                        <option value="">
+                                            {/* i18n: user-facing */}
+                                            {t('仅本次', 'Ask every time')}
+                                        </option>
+                                        <option value="session">
+                                            {/* i18n: user-facing */}
+                                            {t('本会话不再询问', "Don't ask again (session)")}
+                                        </option>
+                                        <option value="forever">
+                                            {/* i18n: user-facing */}
+                                            {t('永久允许', 'Always allow')}
+                                        </option>
+                                    </select>
                                     <div className="mt-1 flex gap-1">
                                         <button
                                             type="button"
                                             className="rounded bg-brand px-1.5 py-0.5 text-white"
-                                            onClick={() => void decide(actionId, true)}
+                                            onClick={() =>
+                                                void decide(
+                                                    actionId,
+                                                    true,
+                                                    rememberPicks[actionId] || undefined
+                                                )
+                                            }
                                         >
                                             {/* i18n: user-facing */}
                                             {t('批准', 'Approve')}
@@ -2814,11 +2858,25 @@ function CanvasInner() {
                     <div className="rounded border border-brand/40 bg-bg-elevated px-1.5 py-1 text-[10px]">
                         <div className="font-medium text-brand">
                             {/* i18n: user-facing */}
-                            {t('计划待批准 (exit_plan_mode)', 'Plan awaiting approval (exit_plan_mode)')}
+                            {t(
+                                '计划待批准 (exit_plan_mode)',
+                                'Plan awaiting approval (exit_plan_mode)'
+                            )}
                         </div>
                         <div className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-text-secondary">
                             {planExit.plan}
                         </div>
+                        <input
+                            type="text"
+                            className="mt-1 w-full rounded border border-border bg-bg px-1 py-0.5"
+                            placeholder={t(
+                                // i18n: user-facing
+                                '拒绝原因（可选）',
+                                'Rejection reason (optional)'
+                            )}
+                            value={planExitReason}
+                            onChange={(e) => setPlanExitReason(e.target.value)}
+                        />
                         <div className="mt-1 flex gap-1">
                             <button
                                 type="button"
@@ -2831,7 +2889,9 @@ function CanvasInner() {
                             <button
                                 type="button"
                                 className="rounded border border-error px-1.5 py-0.5 text-error"
-                                onClick={() => void decidePlanExit(planExit.exitId, false)}
+                                onClick={() =>
+                                    void decidePlanExit(planExit.exitId, false, planExitReason)
+                                }
                             >
                                 {/* i18n: user-facing */}
                                 {t('拒绝', 'Reject')}
@@ -2898,20 +2958,20 @@ function CanvasInner() {
                     pendingSave
                         ? [
                               pendingSave.added.length
-                                  // i18n: user-facing
-                                  ? `${t('新增节点', 'Added nodes')}: ${pendingSave.added.join(', ')}`
+                                  ? // i18n: user-facing
+                                    `${t('新增节点', 'Added nodes')}: ${pendingSave.added.join(', ')}`
                                   : '',
                               pendingSave.removed.length
-                                  // i18n: user-facing
-                                  ? `${t('删除节点', 'Removed nodes')}: ${pendingSave.removed.join(', ')}`
+                                  ? // i18n: user-facing
+                                    `${t('删除节点', 'Removed nodes')}: ${pendingSave.removed.join(', ')}`
                                   : '',
                               pendingSave.changed.length
-                                  // i18n: user-facing
-                                  ? `${t('修改节点', 'Changed nodes')}: ${pendingSave.changed.join(', ')}`
+                                  ? // i18n: user-facing
+                                    `${t('修改节点', 'Changed nodes')}: ${pendingSave.changed.join(', ')}`
                                   : '',
                               pendingSave.edgesAdded || pendingSave.edgesRemoved
-                                  // i18n: user-facing
-                                  ? `${t('连线', 'Edges')}: +${pendingSave.edgesAdded} / -${pendingSave.edgesRemoved}`
+                                  ? // i18n: user-facing
+                                    `${t('连线', 'Edges')}: +${pendingSave.edgesAdded} / -${pendingSave.edgesRemoved}`
                                   : '',
                           ]
                               .filter(Boolean)
@@ -2995,10 +3055,10 @@ function CanvasInner() {
                                             }`}
                                         >
                                             {tpl.source === 'builtin'
-                                                // i18n: user-facing
-                                                ? t('内置', 'builtin')
-                                                // i18n: user-facing
-                                                : t('自定义', 'custom')}
+                                                ? // i18n: user-facing
+                                                  t('内置', 'builtin')
+                                                : // i18n: user-facing
+                                                  t('自定义', 'custom')}
                                         </span>
                                     </div>
                                     <div className="mt-0.5 text-[10px] text-text-secondary">

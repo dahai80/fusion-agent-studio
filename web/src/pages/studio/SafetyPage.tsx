@@ -27,6 +27,7 @@ interface SafetyAction {
     status?: string;
     created_at?: number;
     card_type?: string;
+    remember_options?: string[];
     card?: {
         card_type?: string;
         diff?: string;
@@ -61,13 +62,13 @@ export function SafetyPage() {
                     key: k,
                     label:
                         k === 'check'
-                            // i18n: user-facing
-                            ? t('检查', 'Check')
+                            ? // i18n: user-facing
+                              t('检查', 'Check')
                             : k === 'pending'
-                              // i18n: user-facing
-                              ? t('待审动作', 'Pending')
-                              // i18n: user-facing
-                              : t('策略', 'Policy'),
+                              ? // i18n: user-facing
+                                t('待审动作', 'Pending')
+                              : // i18n: user-facing
+                                t('策略', 'Policy'),
                 }))}
                 active={tab}
                 onChange={setTab}
@@ -151,6 +152,10 @@ function PendingSection() {
     const [pollError, setPollError] = useState('');
     const [loaded, setLoaded] = useState(false);
     const [cardFilter, setCardFilter] = useState('');
+    // Approval memory ("don't ask again"): per-action remember scope, '' =
+    // one-shot (default). Only rendered for cards advertising
+    // remember_options (build_card adds it for pending records).
+    const [rememberPicks, setRememberPicks] = useState<Record<string, string>>({});
 
     const refresh = async () => {
         try {
@@ -170,15 +175,23 @@ function PendingSection() {
         return () => poller.stop();
     }, []);
 
-    const act = async (actionId: string, approve: boolean) => {
+    const act = async (actionId: string, approve: boolean, remember?: string) => {
         try {
-            await rpc(approve ? 'safety.approve_action' : 'safety.reject_action', {
-                action_id: actionId,
-            });
+            // safety.approve is the superset surface: runtime path first
+            // (supports approval memory via remember=session|forever), with
+            // the gateway fallback the old approve_action path used.
+            const params: Record<string, unknown> = { action_id: actionId };
+            if (approve && remember) params.remember = remember;
+            await rpc(approve ? 'safety.approve' : 'safety.reject', params);
             sdk.toast.show({
                 level: 'success',
                 // i18n: user-facing
                 message: approve ? t('已批准', 'approved') : t('已拒绝', 'rejected'),
+            });
+            setRememberPicks((prev) => {
+                const next = { ...prev };
+                delete next[actionId];
+                return next;
             });
             refresh();
         } catch (e) {
@@ -275,10 +288,46 @@ function PendingSection() {
                                         </pre>
                                     </details>
                                 ) : null}
+                                {Array.isArray(a.remember_options) &&
+                                a.remember_options.length > 0 ? (
+                                    <select
+                                        className="rounded border border-border bg-bg px-1 py-0.5 text-xs"
+                                        value={rememberPicks[a.action_id] ?? ''}
+                                        onChange={(e) =>
+                                            setRememberPicks((prev) => ({
+                                                ...prev,
+                                                [a.action_id]: e.target.value,
+                                            }))
+                                        }
+                                    >
+                                        <option value="">
+                                            {/* i18n: user-facing */}
+                                            {t('仅本次', 'Ask every time')}
+                                        </option>
+                                        {a.remember_options.map((opt) => (
+                                            <option key={opt} value={opt}>
+                                                {opt === 'session'
+                                                    ? // i18n: user-facing
+                                                      t(
+                                                          '本会话不再询问',
+                                                          "Don't ask again (session)"
+                                                      )
+                                                    : // i18n: user-facing
+                                                      t('永久允许', 'Always allow')}
+                                            </option>
+                                        ))}
+                                    </select>
+                                ) : null}
                                 <div className="mt-auto flex gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => act(a.action_id, true)}
+                                        onClick={() =>
+                                            void act(
+                                                a.action_id,
+                                                true,
+                                                rememberPicks[a.action_id] || undefined
+                                            )
+                                        }
                                         className="rounded border border-success/40 px-2.5 py-1 text-xs text-success hover:bg-success/10"
                                     >
                                         {/* i18n: user-facing */}
@@ -286,7 +335,7 @@ function PendingSection() {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => act(a.action_id, false)}
+                                        onClick={() => void act(a.action_id, false)}
                                         className="rounded border border-error/40 px-2.5 py-1 text-xs text-error hover:bg-error/10"
                                     >
                                         {/* i18n: user-facing */}
