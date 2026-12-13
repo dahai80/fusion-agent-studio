@@ -513,10 +513,7 @@ describe('WorkflowCanvasPage human input HiTL (#557)', () => {
 
         expect(await screen.findByText('Awaiting human input (1)')).toBeInTheDocument();
 
-        await user.type(
-            screen.getByPlaceholderText('Value (reason when rejecting)'),
-            'ship it'
-        );
+        await user.type(screen.getByPlaceholderText('Value (reason when rejecting)'), 'ship it');
         // scope to the human-input card — the seeded bash action card also has an Approve button
         const card = screen
             .getByPlaceholderText('Value (reason when rejecting)')
@@ -578,16 +575,23 @@ describe('WorkflowCanvasPage template gallery + run history (#558)', () => {
         const user = userEvent.setup();
         render(<WorkflowCanvasPage />);
 
-        expect(await screen.findByText('Template gallery', undefined, { timeout: 3000 })).toBeInTheDocument();
+        expect(
+            await screen.findByText('Template gallery', undefined, { timeout: 3000 })
+        ).toBeInTheDocument();
         expect(screen.getByText('basic-llm-prompt')).toBeInTheDocument();
         expect(screen.getByText('builtin')).toBeInTheDocument();
         expect(screen.getByText('custom')).toBeInTheDocument();
 
         await user.click(screen.getByText('my-tpl'));
         await waitFor(() =>
-            expect(rpcMock).toHaveBeenCalledWith('flow.template_instantiate', { name: '', flow_id: 'flow-t1' })
+            expect(rpcMock).toHaveBeenCalledWith('flow.template_instantiate', {
+                name: '',
+                flow_id: 'flow-t1',
+            })
         );
-        await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('graph.create', expect.anything()));
+        await waitFor(() =>
+            expect(rpcMock).toHaveBeenCalledWith('graph.create', expect.anything())
+        );
     });
 
     it('run history panel lists archived runs, replay + diff fire history RPCs', async () => {
@@ -640,9 +644,13 @@ describe('WorkflowCanvasPage template gallery + run history (#558)', () => {
         expect(screen.getByText('failed')).toBeInTheDocument();
         expect(screen.getByText(/llm:done/)).toBeInTheDocument();
 
-        const r1Card = screen.getByText('completed').closest('div[class*="rounded"]') as HTMLElement;
+        const r1Card = screen
+            .getByText('completed')
+            .closest('div[class*="rounded"]') as HTMLElement;
         await user.click(within(r1Card).getByRole('button', { name: 'Replay' }));
-        await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('run.history_get', { run_id: 'r1' }));
+        await waitFor(() =>
+            expect(rpcMock).toHaveBeenCalledWith('run.history_get', { run_id: 'r1' })
+        );
 
         const boxes = screen.getAllByTitle('Pick two to diff');
         await user.click(boxes[0]);
@@ -694,8 +702,20 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
                     // i18n: user-facing
                     reply: '已创建流程',
                     ops: [
-                        { op: 'add_node', id: 'nl_review', type: 'llm', label: 'Review', config: {} },
-                        { op: 'add_node', id: 'nl_approve', type: 'human_input', label: 'Approve', config: {} },
+                        {
+                            op: 'add_node',
+                            id: 'nl_review',
+                            type: 'llm',
+                            label: 'Review',
+                            config: {},
+                        },
+                        {
+                            op: 'add_node',
+                            id: 'nl_approve',
+                            type: 'human_input',
+                            label: 'Approve',
+                            config: {},
+                        },
                         { op: 'connect', source: 'nl_review', target: 'nl_approve' },
                     ],
                 };
@@ -706,12 +726,19 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
         await openNlPanel(user);
 
         // i18n: user-facing
-        await user.type(screen.getByPlaceholderText('Describe the flow in one line…'), '搭一个审查流程');
+        await user.type(
+            screen.getByPlaceholderText('Describe the flow in one line…'),
+            '搭一个审查流程'
+        );
         await user.click(screen.getByRole('button', { name: 'Plan' }));
 
         const planCall = seen.find((c) => c.method === 'graph.nl_plan');
         expect(planCall).toBeTruthy();
-        const params = planCall!.params as { prompt: string; catalog: Array<{ type: string }>; templates: unknown[] };
+        const params = planCall!.params as {
+            prompt: string;
+            catalog: Array<{ type: string }>;
+            templates: unknown[];
+        };
         // i18n: user-facing
         expect(params.prompt).toBe('搭一个审查流程');
         expect(params.catalog.map((c) => c.type)).toContain('human_input');
@@ -721,7 +748,10 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
         // i18n: user-facing
         expect(await screen.findByText('已创建流程')).toBeInTheDocument();
         // i18n: user-facing
-        await user.type(screen.getByPlaceholderText('Describe the flow in one line…'), '再加一个 end 节点');
+        await user.type(
+            screen.getByPlaceholderText('Describe the flow in one line…'),
+            '再加一个 end 节点'
+        );
         rpcMock.mockImplementation(async (method: string) => {
             if (method === 'budget.status') return { remaining: 800, max_tokens: 1000 };
             if (method === 'safety.get_pending_actions') return { actions: [] };
@@ -751,12 +781,13 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
         await openNlPanel(user);
 
         // i18n: user-facing
-        await user.type(screen.getByPlaceholderText('Describe the flow in one line…'), '删掉 llm 节点');
+        await user.type(
+            screen.getByPlaceholderText('Describe the flow in one line…'),
+            '删掉 llm 节点'
+        );
         await user.click(screen.getByRole('button', { name: 'Plan' }));
 
-        expect(
-            await screen.findByText('Confirm destructive change')
-        ).toBeInTheDocument();
+        expect(await screen.findByText('Confirm destructive change')).toBeInTheDocument();
         expect(screen.getByText(/Delete node llm_1/)).toBeInTheDocument();
         // confirming applies the batch (second mutation enables undo)
         rpcMock.mockImplementation(async (method: string) => {
@@ -765,7 +796,10 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
             if (method === 'tool.list') return { tools: [{ name: 'read_file' }] };
             if (method === 'graph.get') return { graph: { nodes: [], edges: [] } };
             if (method === 'graph.nl_plan')
-                return { reply: 'done', ops: [{ op: 'add_node', id: 'n2', type: 'end', label: 'E2', config: {} }] };
+                return {
+                    reply: 'done',
+                    ops: [{ op: 'add_node', id: 'n2', type: 'end', label: 'E2', config: {} }],
+                };
             throw new Error(`unexpected rpc: ${method}`);
         });
         // i18n: user-facing
@@ -782,7 +816,9 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
             if (method === 'graph.nl_plan')
                 return {
                     error: 'invalid plan ops',
-                    details: ["op[0]: unknown node type 'super_agent' — allowed: end, human_input, llm, start"],
+                    details: [
+                        "op[0]: unknown node type 'super_agent' — allowed: end, human_input, llm, start",
+                    ],
                     allowed_types: ['end', 'human_input', 'llm', 'start'],
                 };
             throw new Error(`unexpected rpc: ${method}`);
@@ -791,7 +827,10 @@ describe('WorkflowCanvasPage NL builder (#568)', () => {
         await openNlPanel(user);
 
         // i18n: user-facing
-        await user.type(screen.getByPlaceholderText('Describe the flow in one line…'), '用一个不存在的节点');
+        await user.type(
+            screen.getByPlaceholderText('Describe the flow in one line…'),
+            '用一个不存在的节点'
+        );
         await user.click(screen.getByRole('button', { name: 'Plan' }));
 
         expect(await screen.findByText(/invalid plan ops/)).toBeInTheDocument();
@@ -820,8 +859,7 @@ describe('WorkflowCanvasPage create-new-graph entry (#605)', () => {
             if (method === 'safety.get_pending_actions') return { actions: [] };
             if (method === 'tool.list') return { tools: [{ name: 'read_file' }] };
             if (method === 'graph.create') return { graph_id: 'g-new' };
-            if (method === 'graph.get')
-                return { graph: { name: 'My Flow', nodes: [], edges: [] } };
+            if (method === 'graph.get') return { graph: { name: 'My Flow', nodes: [], edges: [] } };
             throw new Error(`unexpected rpc: ${method}`);
         });
         graphsMock.mockResolvedValue({
@@ -860,5 +898,214 @@ describe('WorkflowCanvasPage create-new-graph entry (#605)', () => {
         await user.click(screen.getByRole('button', { name: 'Create' }));
 
         expect(await screen.findByText(/Create failed/)).toBeInTheDocument();
+    });
+});
+
+// Plan-exit HiTL + todo checklist web adaptation: the exit_plan_mode pending
+// frame surfaces an approve/reject card wired to planner.approve_plan_exit /
+// planner.reject_plan_exit; todo_write/todo_read tool results render as a
+// checklist panel.
+describe('WorkflowCanvasPage plan-exit approval + todo checklist', () => {
+    beforeEach(() => {
+        rpcMock.mockReset();
+        graphsMock.mockReset();
+        window.sessionStorage.clear();
+        window.localStorage.clear();
+    });
+
+    function fakeEventSource() {
+        class FakeES {
+            static instances: FakeES[] = [];
+            url: string;
+            closed = false;
+            onmessage: ((ev: { data: string }) => void) | null = null;
+            onerror: (() => void) | null = null;
+            constructor(url: string) {
+                this.url = url;
+                FakeES.instances.push(this);
+            }
+            close() {
+                this.closed = true;
+            }
+        }
+        vi.stubGlobal('EventSource', FakeES as unknown as typeof EventSource);
+        return FakeES;
+    }
+
+    // renderCanvas awaits the "Pending approvals" heading, which only
+    // renders with >= 1 pending action — seed one.
+    function seededRpcs(extra: Record<string, unknown> = {}) {
+        rpcMock.mockImplementation(async (method: string) => {
+            if (method === 'graph.get')
+                return {
+                    graph: {
+                        nodes: {
+                            start: { type: 'start', label: 'start' },
+                            work: { type: 'llm', label: 'Work' },
+                        },
+                        edges: [{ source_id: 'start', target_id: 'work' }],
+                        start_node_id: 'start',
+                    },
+                };
+            if (method === 'budget.status') return { remaining: 800, max_tokens: 1000 };
+            if (method === 'safety.get_pending_actions')
+                return { actions: [{ action_id: 'seed', category: 'bash' }] };
+            if (method === 'tool.list') return { tools: [] };
+            if (method in extra) return extra[method];
+            throw new Error(`unexpected rpc: ${method}`);
+        });
+        graphsMock.mockResolvedValue({ data: [] });
+    }
+
+    it('pending plan_mode_exit frame renders the approval card; approve calls planner.approve_plan_exit', async () => {
+        const FakeES = fakeEventSource();
+        seededRpcs({ 'planner.approve_plan_exit': { approved: true } });
+        const user = await renderCanvas();
+
+        await user.click(screen.getByRole('button', { name: 'Step' }));
+        await waitFor(() => expect(FakeES.instances).toHaveLength(1));
+        FakeES.instances[0].onmessage?.({
+            data: JSON.stringify({
+                type: 'plan_mode_exit',
+                node_id: 'work',
+                content: 'Step 1: write file',
+                name: 'exit_plan_mode',
+                seq: 3,
+                metadata: {
+                    plan_mode: true,
+                    exit_id: 'plan-exit-abc123',
+                    action: 'pending_approval',
+                },
+            }),
+        });
+
+        expect(
+            await screen.findByText('Plan awaiting approval (exit_plan_mode)')
+        ).toBeInTheDocument();
+        // Plan text renders in the card AND in the event feed row.
+        expect(screen.getAllByText('Step 1: write file').length).toBeGreaterThan(0);
+
+        await user.click(screen.getByRole('button', { name: 'Approve plan' }));
+        await waitFor(() =>
+            expect(rpcMock).toHaveBeenCalledWith(
+                'planner.approve_plan_exit',
+                expect.objectContaining({ exit_id: 'plan-exit-abc123' })
+            )
+        );
+        // card clears after the decision
+        await waitFor(() =>
+            expect(
+                screen.queryByText('Plan awaiting approval (exit_plan_mode)')
+            ).not.toBeInTheDocument()
+        );
+    });
+
+    it('reject with a reason passes it to planner.reject_plan_exit', async () => {
+        const FakeES = fakeEventSource();
+        seededRpcs({ 'planner.reject_plan_exit': { rejected: true } });
+        const user = await renderCanvas();
+
+        await user.click(screen.getByRole('button', { name: 'Step' }));
+        await waitFor(() => expect(FakeES.instances).toHaveLength(1));
+        FakeES.instances[0].onmessage?.({
+            data: JSON.stringify({
+                type: 'plan_mode_exit',
+                node_id: 'work',
+                content: 'Step 1: write file',
+                name: 'exit_plan_mode',
+                seq: 3,
+                metadata: {
+                    plan_mode: true,
+                    exit_id: 'plan-exit-xyz789',
+                    action: 'pending_approval',
+                },
+            }),
+        });
+
+        expect(
+            await screen.findByText('Plan awaiting approval (exit_plan_mode)')
+        ).toBeInTheDocument();
+        await user.type(
+            screen.getByPlaceholderText('Rejection reason (optional)'),
+            'missing tests'
+        );
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+        await waitFor(() =>
+            expect(rpcMock).toHaveBeenCalledWith(
+                'planner.reject_plan_exit',
+                expect.objectContaining({
+                    exit_id: 'plan-exit-xyz789',
+                    reason: 'missing tests',
+                })
+            )
+        );
+        await waitFor(() =>
+            expect(
+                screen.queryByText('Plan awaiting approval (exit_plan_mode)')
+            ).not.toBeInTheDocument()
+        );
+    });
+
+    it('approval memory: picking remember=forever on a pending card passes it to safety.approve', async () => {
+        rpcMock.mockImplementation(async (method: string) => {
+            if (method === 'graph.get')
+                return {
+                    graph: {
+                        nodes: { start: { type: 'start', label: 'start' } },
+                        edges: [],
+                        start_node_id: 'start',
+                    },
+                };
+            if (method === 'budget.status') return { remaining: 800, max_tokens: 1000 };
+            if (method === 'safety.get_pending_actions')
+                return {
+                    actions: [
+                        {
+                            action_id: 'act-rm',
+                            category: 'code_edit',
+                            remember_options: ['session', 'forever'],
+                        },
+                    ],
+                };
+            if (method === 'tool.list') return { tools: [] };
+            if (method === 'safety.approve') return { status: 'ok' };
+            throw new Error(`unexpected rpc: ${method}`);
+        });
+        graphsMock.mockResolvedValue({ data: [] });
+        const user = await renderCanvas();
+
+        const select = screen.getByDisplayValue('Ask every time');
+        await user.selectOptions(select, 'forever');
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        await waitFor(() =>
+            expect(rpcMock).toHaveBeenCalledWith(
+                'safety.approve',
+                expect.objectContaining({ action_id: 'act-rm', remember: 'forever' })
+            )
+        );
+    });
+
+    it('todo_write tool_result renders the checklist panel', async () => {
+        const FakeES = fakeEventSource();
+        seededRpcs();
+        const user = await renderCanvas();
+
+        await user.click(screen.getByRole('button', { name: 'Step' }));
+        await waitFor(() => expect(FakeES.instances).toHaveLength(1));
+        FakeES.instances[0].onmessage?.({
+            data: JSON.stringify({
+                type: 'tool_result',
+                node_id: 'work',
+                name: 'todo_write',
+                content:
+                    'Todo list updated (3 items):\n1. [x] scaffold\n2. [~] implement\n3. [ ] test',
+                seq: 4,
+            }),
+        });
+
+        expect(await screen.findByText('Task checklist (todo) (3)')).toBeInTheDocument();
+        expect(screen.getByText('[x] scaffold')).toBeInTheDocument();
+        expect(screen.getByText('[~] implement')).toBeInTheDocument();
+        expect(screen.getByText('[ ] test')).toBeInTheDocument();
     });
 });

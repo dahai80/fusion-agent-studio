@@ -40,8 +40,10 @@ from .http_tools import HttpRequestTool
 from .mcp_tool import MCPRegistry, MCPTool
 from .plan_tools import EXIT_PLAN_MODE_SENTINEL, ExitPlanModeTool
 from .registry import ToolRegistry
+from .task_tools import TaskListTool, TaskOutputTool, TaskStopTool
 from .terminal_tools import TerminalTool
 from .text_tools import TextProcessTool, TextSearchTool
+from .todo_tools import TodoReadTool, TodoWriteTool
 from .utility_tools import DateTimeTool, HashTool, PathOpsTool, UuidTool, ZipTool
 
 __all__ = [
@@ -86,6 +88,11 @@ __all__ = [
     "ScreenCaptureTool",
     "SqliteQueryTool",
     "TerminalTool",
+    "TaskListTool",
+    "TaskOutputTool",
+    "TaskStopTool",
+    "TodoReadTool",
+    "TodoWriteTool",
     "TextProcessTool",
     "TextSearchTool",
     "ToolRegistry",
@@ -106,6 +113,13 @@ def create_default_registry() -> ToolRegistry:
     registry.register(FileGrepTool())
     registry.register(FileGlobTool())
     registry.register(TerminalTool())
+    # Background task handles — pair with TerminalTool(background=true).
+    registry.register(TaskOutputTool())
+    registry.register(TaskStopTool())
+    registry.register(TaskListTool())
+    # Plan-step checklist for the main agent loop (compaction-surviving).
+    registry.register(TodoWriteTool())
+    registry.register(TodoReadTool())
     registry.register(GitTool())
     registry.register(TextProcessTool())
     registry.register(TextSearchTool())

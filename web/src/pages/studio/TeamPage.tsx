@@ -42,7 +42,7 @@ interface OrchestrateResult {
     total_duration?: number;
 }
 
-const TABS = ['swarm', 'plaza', 'orchestrate'] as const;
+const TABS = ['swarm', 'plaza', 'orchestrate', 'lead'] as const;
 
 const PATTERNS = ['sequential', 'debate', 'consensus', 'relay'];
 
@@ -59,13 +59,16 @@ export function TeamPage() {
                     key: k,
                     label:
                         k === 'swarm'
-                            // i18n: user-facing
-                            ? t('蜂群', 'Swarm')
+                            ? // i18n: user-facing
+                              t('蜂群', 'Swarm')
                             : k === 'plaza'
-                              // i18n: user-facing
-                              ? t('广场', 'Plaza')
-                              // i18n: user-facing
-                              : t('编排', 'Orchestrate'),
+                              ? // i18n: user-facing
+                                t('广场', 'Plaza')
+                              : k === 'lead'
+                                ? // i18n: user-facing
+                                  t('Lead 调度', 'Lead')
+                                : // i18n: user-facing
+                                  t('编排', 'Orchestrate'),
                 }))}
                 active={tab}
                 onChange={setTab}
@@ -74,6 +77,7 @@ export function TeamPage() {
                 {tab === 'swarm' ? <SwarmSection /> : null}
                 {tab === 'plaza' ? <PlazaSection /> : null}
                 {tab === 'orchestrate' ? <OrchestrateSection /> : null}
+                {tab === 'lead' ? <LeadSection /> : null}
             </div>
         </div>
     );
@@ -349,6 +353,171 @@ function OrchestrateSection() {
                     ) : null}
                 </div>
             ) : null}
+        </div>
+    );
+}
+
+// P2-8 web surface: lead run monitor. Polls teams.lead_status for a team and
+// renders the run counters plus the verdict-log tail — parallel_batch
+// entries (dependency-aware parallel dispatch) get a highlighted badge with
+// the batch size; dispatch_failed/parallel requeue entries surface inline.
+interface VerdictLogRow {
+    kind?: string;
+    round?: number;
+    payload?: Record<string, unknown>;
+}
+
+interface LeadStatus {
+    status?: string;
+    running?: boolean;
+    lead_id?: string;
+    round?: number;
+    n_stalls?: number;
+    replan_count?: number;
+    last_verdict?: Record<string, unknown>;
+    verdict_log?: VerdictLogRow[];
+    tasks?: Record<string, { status?: string; assignee?: string }>;
+}
+
+const VERDICT_KIND_LABELS: Record<string, { zh: string; en: string }> = {
+    parallel_batch: { zh: '并行批次', en: 'parallel batch' },
+    dispatch_failed: { zh: '派发失败', en: 'dispatch failed' },
+    dispatch_deferred: { zh: '前置条件延迟', en: 'deferred' },
+    replan: { zh: '重规划', en: 'replan' },
+    stall: { zh: '停滞', en: 'stall' },
+    completion: { zh: '完成', en: 'completion' },
+    budget_stop: { zh: '预算停止', en: 'budget stop' },
+    stopped: { zh: '已停止', en: 'stopped' },
+};
+
+export function LeadSection() {
+    const t = useT();
+    const [teams, setTeams] = useState<string[]>([]);
+    const [team, setTeam] = useState('');
+    const [status, setStatus] = useState<LeadStatus | null>(null);
+    const [error, setError] = useState('');
+    const teamRef = useRef('');
+    teamRef.current = team;
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const res = await rpc<{ teams?: Array<{ name?: string }> }>('teams.list', {});
+                if (cancelled) return;
+                const names = (res.teams ?? []).map((x) => String(x.name ?? '')).filter(Boolean);
+                setTeams(names);
+                setTeam((prev) => prev || names[0] || '');
+            } catch (e) {
+                if (!cancelled) setError((e as Error).message);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!team) return;
+        let cancelled = false;
+        const poll = async () => {
+            try {
+                const res = await rpc<LeadStatus>('teams.lead_status', { team: teamRef.current });
+                if (!cancelled) {
+                    setStatus(res);
+                    setError('');
+                }
+            } catch (e) {
+                if (!cancelled) setError((e as Error).message);
+            }
+        };
+        void poll();
+        const poller = createPoller({
+            intervalMs: 5000,
+            onTick: async () => {
+                await poll();
+            },
+        });
+        poller.start(false);
+        return () => {
+            cancelled = true;
+            poller.stop();
+        };
+    }, [team]);
+
+    const rows = status?.verdict_log ?? [];
+
+    return (
+        <div className="px-4">
+            <FormField label={t('团队', 'Team')}>
+                <SelectInput
+                    value={team}
+                    onChange={setTeam}
+                    options={teams.map((n) => ({ value: n, label: n }))}
+                />
+            </FormField>
+            {error ? <ErrorState message={error} /> : null}
+            {status && (status.lead_id || status.running) ? (
+                <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-text-secondary">
+                    <span className={status.running ? 'text-success' : ''}>
+                        {status.running ? t('运行中', 'running') : t('未运行', 'idle')}
+                    </span>
+                    <span>{status.lead_id ?? '-'}</span>
+                    <span>
+                        {t('轮次', 'round')}: {status.round ?? 0}
+                    </span>
+                    <span>
+                        {t('停滞', 'stalls')}: {status.n_stalls ?? 0}
+                    </span>
+                    <span>
+                        {t('重规划', 'replans')}: {status.replan_count ?? 0}
+                    </span>
+                </div>
+            ) : null}
+            {rows.length === 0 ? (
+                <EmptyState
+                    // i18n: user-facing
+                    title={t('暂无 Lead 运行', 'no lead run')}
+                    description={t(
+                        // i18n: user-facing
+                        '通过 teams.lead_start 启动后显示调度日志',
+                        'start a lead with teams.lead_start to see the schedule log'
+                    )}
+                />
+            ) : (
+                <div className="space-y-1 font-mono text-xs">
+                    {rows.map((row, i) => {
+                        const kind = String(row.kind ?? '');
+                        const meta = VERDICT_KIND_LABELS[kind];
+                        const isParallel = kind === 'parallel_batch';
+                        return (
+                            <div
+                                key={i}
+                                className={
+                                    isParallel
+                                        ? 'rounded border border-brand/40 bg-brand/5 px-2 py-1'
+                                        : 'rounded bg-bg-elevated px-2 py-1'
+                                }
+                            >
+                                <span className="text-brand">
+                                    {meta ? t(meta.zh, meta.en) : kind || 'event'}
+                                </span>
+                                <span className="text-text-secondary"> · r{row.round ?? '-'}</span>
+                                {isParallel && row.payload?.size != null ? (
+                                    <span className="ml-1 text-brand">
+                                        ×{String(row.payload.size)}
+                                    </span>
+                                ) : null}
+                                {row.payload && Object.keys(row.payload).length > 0 ? (
+                                    <div className="mt-0.5 whitespace-pre-wrap break-all text-text-secondary">
+                                        {JSON.stringify(row.payload).slice(0, 200)}
+                                    </div>
+                                ) : null}
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
         </div>
     );
 }

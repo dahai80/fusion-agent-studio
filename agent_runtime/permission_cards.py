@@ -55,6 +55,12 @@ def build_card(action: dict[str, Any]) -> dict[str, Any]:
         "content": content,
         "requires_diff": bool(action.get("diff")),
     }
+    # Approval memory ("don't ask again"): pending cards advertise the
+    # remember scopes the operator can attach to their approval. The runtime
+    # materializes a narrow allow rule (exact tool + exact scalar params)
+    # when the approve RPC carries remember=session|forever.
+    if record["status"] == "pending":
+        record["remember_options"] = ["session", "forever"]
     if action.get("diff"):
         record["diff"] = action["diff"]
     if action.get("original") is not None:

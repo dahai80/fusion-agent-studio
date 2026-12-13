@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from .base import BaseTool
+from .task_tools import TerminalBackgroundMixin
 
 logger = logging.getLogger(__name__)
 
@@ -100,8 +101,8 @@ def _find_host_path(command: str) -> str:
     return m.group(0) if m else ""
 
 
-class TerminalTool(BaseTool):
-    """Execute shell commands in a subprocess."""
+class TerminalTool(TerminalBackgroundMixin, BaseTool):
+    """Execute shell commands in a subprocess (foreground or background)."""
 
     name = "terminal"
     description = "Execute a shell command and return its output"
@@ -126,12 +127,22 @@ class TerminalTool(BaseTool):
             "default": "auto",
             "enum": ["auto", "docker", "local"],
         },
+        "background": {
+            "type": "boolean",
+            "description": (
+                "Run in the background and return a task handle immediately "
+                "(default false). Poll with task_output(task_id=...), stop with "
+                "task_stop(task_id=...), enumerate with task_list."
+            ),
+            "default": False,
+        },
     }
 
     async def execute(self, **kwargs) -> str:
         command = kwargs.get("command", "")
         timeout = int(kwargs.get("timeout", 30))
         workdir = kwargs.get("workdir", "")
+        background = bool(kwargs.get("background", False))
 
         if not command:
             return "Error: command is required"
@@ -157,6 +168,18 @@ class TerminalTool(BaseTool):
                         "dd to disk, shutdown, raw disk write) and is blocked by default. "
                         "Set FUSION_TERMINAL_UNRESTRICTED=1 to allow."
                     )
+
+        # Background execution: own process group, output teed to a log file,
+        # immediate task-handle return. Local backend only — container tasks
+        # are throwaway by design; the catastrophic blocklist above applies
+        # to background spawns exactly as to foreground ones.
+        if background:
+            if str(kwargs.get("workspace", "")) == "docker":
+                return (
+                    "Error: background=true is only supported on the local "
+                    "workspace backend (container tasks are throwaway by design)."
+                )
+            return await self.execute_background(command, workdir)
 
         # #495: optional container isolation. tool config `workspace: docker`
         # (manifest) or LLM arg routes exec through a throwaway container

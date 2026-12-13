@@ -203,8 +203,9 @@ class TestPlanModeGating:
 class TestExitPlanMode:
     @pytest.mark.asyncio
     async def test_exit_plan_mode_flips_flag(self):
-        # LLM calls exit_plan_mode — sentinel detected, plan_mode->False,
-        # PLAN_MODE_EXIT event emitted, then a write tool succeeds.
+        # LLM calls exit_plan_mode — sentinel detected, the plan parks on the
+        # plan-exit approval future, operator approves, plan_mode->False,
+        # PLAN_MODE_EXIT events emitted, then a write tool succeeds.
         responses = [
             _llm_response(
                 content="",
@@ -220,11 +221,29 @@ class TestExitPlanMode:
         ]
         rt = _make_runtime(responses)
         g = _plan_graph()
-        events = []
-        async for e in rt.execute_graph(g, "plan then write"):
-            events.append(e)
+
+        async def run_graph():
+            events = []
+            async for e in rt.execute_graph(g, "plan then write"):
+                events.append(e)
+            return events
+
+        task = asyncio.create_task(run_graph())
+        # Wait for the sentinel handler to register the plan-exit future,
+        # then approve as the operator would via planner.approve_plan_exit.
+        for _ in range(50):
+            if rt._plan_exit_futures:
+                break
+            await asyncio.sleep(0.05)
+        assert rt._plan_exit_futures, "plan-exit future not registered"
+        (exit_id,) = rt._plan_exit_futures.keys()
+        assert rt.approve_plan_exit(exit_id)
+        events = await task
         exits = [e for e in events if e.type == AgentEventType.PLAN_MODE_EXIT]
         assert exits, "no PLAN_MODE_EXIT event emitted"
+        actions = [e.metadata.get("action") for e in exits]
+        assert "pending_approval" in actions, f"no pending event: {actions}"
+        assert "approved" in actions, f"no approved event: {actions}"
         assert "Step 1: write file" in exits[0].content
         # After exit, plan_mode flipped — subsequent write must succeed.
         assert rt.plan_mode is False

@@ -19,10 +19,11 @@ EXIT_PLAN_MODE_SENTINEL = "__EXIT_PLAN_MODE__"
 class ExitPlanModeTool(BaseTool):
     name = "exit_plan_mode"
     description = (
-        "Transition from the read-only planning phase to execution. "
-        "Call this once you have presented a complete plan and are ready "
-        "for approval. After approval, write tools become available. "
-        "Pass the plan content as the summary."
+        "Request the transition from the read-only planning phase to execution. "
+        "Call this once you have presented a complete plan. The plan then waits "
+        "for operator approval — you cannot unlock write tools yourself. If the "
+        "plan is rejected or times out, you stay in plan mode: refine the plan "
+        "per the feedback and call this again. Pass the plan content as the summary."
     )
     parameters = {
         "plan": {
