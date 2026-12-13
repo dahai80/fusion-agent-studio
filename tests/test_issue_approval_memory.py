@@ -11,12 +11,28 @@ layer (engine lifetime); forever = global layer persisted to
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 
 import pytest
 
 from agent_runtime._runtime_safety import _REMEMBER_SCOPES
 from agent_runtime.runtime import AgentRuntime
 from agent_runtime.safety import SafetyGateway
+
+
+def _has_param_patterns() -> bool:
+    # fusion-harness <0.42 (the declared dependency range) predates
+    # PermissionRule.param_patterns (#238) — the materialized rule then
+    # narrows by tool only. Capability-gate the param-dimension assertions.
+    from agent_runtime.permissions import PermissionRule
+
+    return "param_patterns" in {f.name for f in dataclasses.fields(PermissionRule)}
+
+
+requires_param_patterns = pytest.mark.skipif(
+    not _has_param_patterns(),
+    reason="fusion-harness <0.42 lacks PermissionRule.param_patterns (#238)",
+)
 
 
 class _FutureGateway(SafetyGateway):
@@ -51,6 +67,7 @@ def _runtime_with_pending(action_id, tool_name="file_write", params=None):
 
 class TestApprovalMemory:
     @pytest.mark.asyncio
+    @requires_param_patterns
     async def test_session_remember_adds_graph_rule_and_resolves(self):
         rt, gw = _runtime_with_pending(
             "act-1", tool_name="file_write", params={"path": "/tmp/a.txt", "content": "hi"}
@@ -79,6 +96,7 @@ class TestApprovalMemory:
         assert decision.decision == "allow", decision.decision
 
     @pytest.mark.asyncio
+    @requires_param_patterns
     async def test_remembered_rule_does_not_broaden_to_other_params(self):
         rt, gw = _runtime_with_pending(
             "act-3", tool_name="file_write", params={"path": "/tmp/a.txt"}

@@ -144,7 +144,9 @@ class TestRegistryIntegration:
         assert registry.has("mouse")
         assert registry.has("keyboard")
         assert registry.has("clipboard")
-        assert registry.count == 38
+        # 38 built-ins + task_output/task_stop/task_list (background terminal)
+        # + todo_write/todo_read (P1-7) = 43.
+        assert registry.count == 43
 
     def test_tool_schemas_valid(self):
         registry = create_default_registry()

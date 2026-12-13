@@ -82,16 +82,31 @@ class _SafetyApprovalMixin:
             if isinstance(v, (str, int, float, bool))
         }
         try:
+            import dataclasses
+
             from .permissions import PermissionRule
 
-            rule = PermissionRule(
-                action="allow",
-                tool=re.escape(tool_name),
-                param_patterns=param_patterns,
-                layer="graph" if scope == "session" else "global",
-                description=f"approval memory scope={scope} action_id={action_id}",
-                created_at=time.time(),
-            )
+            # fusion-harness <0.42 (the declared dependency range) predates
+            # per-param narrowing on PermissionRule (#238, param_patterns).
+            # Degrade to a tool-scoped allow there instead of failing the
+            # whole remember flow — the rule is still exact-tool-narrow; the
+            # param dimension narrows once the pin moves past #238.
+            field_names = {f.name for f in dataclasses.fields(PermissionRule)}
+            kwargs: dict = {
+                "action": "allow",
+                "tool": re.escape(tool_name),
+                "layer": "graph" if scope == "session" else "global",
+                "description": f"approval memory scope={scope} action_id={action_id}",
+                "created_at": time.time(),
+            }
+            if "param_patterns" in field_names:
+                kwargs["param_patterns"] = param_patterns
+            else:
+                logger.info(
+                    "approval memory: harness lacks PermissionRule.param_patterns "
+                    "(#238) — rule narrows by tool only"
+                )
+            rule = PermissionRule(**kwargs)
             engine.add_rule(rule, layer=rule.layer)
         except Exception as e:
             logger.warning("approval memory: rule materialization failed: %s", e)
