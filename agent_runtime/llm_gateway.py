@@ -862,6 +862,11 @@ class LLMGateway:
                     temperature=temperature if temperature is not None else config.temperature,
                     max_tokens=max_tokens if max_tokens is not None else config.max_tokens,
                     tool_choice=tool_choice,
+                    # P2-9: forward the remaining kwargs (prompt_cache_key,
+                    # effort, ...) — the streaming path already does via
+                    # **kwargs; the client's payload.update(kwargs) applies
+                    # them. Upstreams ignore unknown fields.
+                    **kwargs,
                 )
                 return GatewayResponse(
                     content=resp.content,
@@ -893,6 +898,7 @@ class LLMGateway:
                 max_tokens=max_tokens if max_tokens is not None else config.max_tokens,
                 temperature=temperature if temperature is not None else config.temperature,
                 tool_choice=tool_choice,
+                **kwargs,
             )
             return GatewayResponse(
                 content=response.content,
@@ -940,6 +946,7 @@ class LLMGateway:
                 temperature=temperature if temperature is not None else 0.7,
                 max_tokens=max_tokens if max_tokens is not None else 4096,
                 tool_choice=tool_choice,
+                **kwargs,
             )
             return GatewayResponse(
                 content=resp.content,

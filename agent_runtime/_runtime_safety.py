@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from typing import AsyncIterator
 
@@ -15,9 +16,27 @@ from ._runtime_helpers import logger
 from .confirmation_policy import policy_from_ctx, score_tool_risk
 from .context import AgentContext, AgentEvent, AgentEventType
 
+# Approval-memory scopes ("don't ask again"). "session" adds a graph-layer
+# rule (lives for the engine process); "forever" adds a global-layer rule and
+# persists it to ~/.fusion-agent-studio/permissions.json.
+_REMEMBER_SCOPES = ("session", "forever")
+
 
 class _SafetyApprovalMixin:
-    def approve_action(self, action_id: str) -> bool:
+    def approve_action(self, action_id: str, remember: str | None = None) -> bool:
+        # Approval memory: when remember is set, materialize a permission rule
+        # from the pending record BEFORE resolving the future, so identical
+        # follow-up calls (same tool + same scalar params) skip the ask.
+        scope = str(remember or "").strip().lower() or None
+        if scope is not None:
+            if scope not in _REMEMBER_SCOPES:
+                logger.warning(
+                    "approve_action: invalid remember scope %r (use session|forever), ignored",
+                    remember,
+                )
+                scope = None
+            else:
+                self._materialize_remember_rule(action_id, scope)
         if self.safety_gateway:
             ok = self.safety_gateway.approve_action(action_id)
             if ok and action_id in self._safety_futures:
@@ -32,6 +51,64 @@ class _SafetyApprovalMixin:
                 fut.set_result(True)
             return True
         return False
+
+    def _materialize_remember_rule(self, action_id: str, scope: str) -> bool:
+        # Build a PermissionRule from the pending approval record. Narrow by
+        # construction: exact tool name (regex-escaped) + exact scalar param
+        # values (regex-escaped) — a remembered "allow" can never broaden to
+        # other tools or other argument values, and deny rules always win
+        # over allow in the engine's deny-first evaluation.
+        engine = getattr(self, "permission_engine", None)
+        if engine is None:
+            logger.warning("approval memory: no permission engine, remember ignored")
+            return False
+        record: dict = {}
+        if self.safety_gateway is not None:
+            record = self.safety_gateway._pending_action_approvals.get(action_id) or {}
+        tool_name = str(record.get("tool_name", "") or "")
+        if not tool_name:
+            # L3 gateway-registered actions carry only category/content — no
+            # tool surface to remember; degrade to a plain one-shot approval.
+            logger.info(
+                "approval memory: pending record %s has no tool_name, remember ignored",
+                action_id,
+            )
+            return False
+        raw_params = record.get("params")
+        params = raw_params if isinstance(raw_params, dict) else {}
+        param_patterns = {
+            str(k): [re.escape(str(v))]
+            for k, v in params.items()
+            if isinstance(v, (str, int, float, bool))
+        }
+        try:
+            from .permissions import PermissionRule
+
+            rule = PermissionRule(
+                action="allow",
+                tool=re.escape(tool_name),
+                param_patterns=param_patterns,
+                layer="graph" if scope == "session" else "global",
+                description=f"approval memory scope={scope} action_id={action_id}",
+                created_at=time.time(),
+            )
+            engine.add_rule(rule, layer=rule.layer)
+        except Exception as e:
+            logger.warning("approval memory: rule materialization failed: %s", e)
+            return False
+        if scope == "forever":
+            try:
+                engine.save_to_file()
+            except Exception as e:
+                logger.warning("approval memory: save_to_file failed (rule still active): %s", e)
+        logger.info(
+            "approval memory: allow rule added tool=%s scope=%s params=%d action_id=%s",
+            tool_name,
+            scope,
+            len(param_patterns),
+            action_id,
+        )
+        return True
 
     def reject_action(self, action_id: str) -> bool:
         if self.safety_gateway:
@@ -67,6 +144,32 @@ class _SafetyApprovalMixin:
             logger.info("reject_plan_in_graph: plan_id=%s rejected", plan_id)
             return True
         logger.warning("reject_plan_in_graph: no pending future plan_id=%s", plan_id)
+        return False
+
+    def approve_plan_exit(self, exit_id: str) -> bool:
+        # Plan-exit HiTL: resolve the exit_plan_mode approval future. The LLM
+        # alone can no longer flip plan_mode (previously the sentinel handler
+        # trusted the tool result verbatim — a model could self-approve its
+        # own plan and unlock write tools).
+        fut = self._plan_exit_futures.pop(exit_id, None)
+        if fut and not fut.done():
+            fut.set_result(True)
+            logger.info("approve_plan_exit: exit_id=%s approved", exit_id)
+            return True
+        logger.warning("approve_plan_exit: no pending future exit_id=%s", exit_id)
+        return False
+
+    def reject_plan_exit(self, exit_id: str) -> bool:
+        # Plan-exit HiTL: rejection keeps the run in plan_mode (read-only
+        # continues) — the LLM sees the rejection as the tool result and can
+        # refine the plan. This matches the planner-node reject semantics
+        # without killing the whole run.
+        fut = self._plan_exit_futures.pop(exit_id, None)
+        if fut and not fut.done():
+            fut.set_result(False)
+            logger.info("reject_plan_exit: exit_id=%s rejected", exit_id)
+            return True
+        logger.warning("reject_plan_exit: no pending future exit_id=%s", exit_id)
         return False
 
     def _record_approval_slo(self, t0: float) -> None:
@@ -201,6 +304,11 @@ class _SafetyApprovalMixin:
                         "content": safety_result.reason,
                         "level": safety_result.metadata.get("level", "L2"),
                         "status": "pending",
+                        # Approval memory: approve_action(remember=...) reads
+                        # these to materialize a "don't ask again" rule. The
+                        # pending card carries the same fields for the UI.
+                        "tool_name": tool_name or "",
+                        "params": params if isinstance(params, dict) else {},
                     },
                 )
             self.safety_gateway._pending_approvals[action_id] = future

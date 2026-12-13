@@ -219,6 +219,18 @@ interface GovEvent {
     detail: string;
 }
 
+// Todo tool results render the checklist as "1. [x] step" lines — parse them
+// back into display strings for the run panel. Tolerates the "(no output)"
+// / "Todo list updated (N items):" wrappers.
+export function parseTodoList(content: string): string[] {
+    const out: string[] = [];
+    for (const line of content.split('\n')) {
+        const m = line.match(/^\s*\d+\.\s+(\[[ x~]\]\s+.+)$/);
+        if (m) out.push(m[1].trim());
+    }
+    return out;
+}
+
 function CanvasInner() {
     const t = useT();
     const [graphs, setGraphs] = useState<Array<{ graph_id: string; name: string }>>([]);
@@ -259,6 +271,12 @@ function CanvasInner() {
         Array<{ input_id: string; input_var: string; prompt: string; fields: unknown[] }>
     >([]);
     const [humanInputValue, setHumanInputValue] = useState('');
+    // Plan-exit HiTL: exit_plan_mode parks the run pending operator approval
+    // (planner.approve_plan_exit / planner.reject_plan_exit).
+    const [planExit, setPlanExit] = useState<{ exitId: string; plan: string } | null>(null);
+    // Model-maintained task checklist (todo_write/todo_read tool results) —
+    // parsed from the numbered "[x]/[~]/[ ]" render in the tool result.
+    const [todoItems, setTodoItems] = useState<string[]>([]);
     // #558: template gallery + run history (template.* / run.history_* RPCs)
     const [galleryOpen, setGalleryOpen] = useState(false);
     const [gallery, setGallery] = useState<
@@ -1097,6 +1115,24 @@ function CanvasInner() {
                             },
                         ]);
                     }
+                    // Plan-exit HiTL: exit_plan_mode parks pending approval;
+                    // resolved events (approved/rejected/timeout) clear the card.
+                    if (kind === 'plan_mode_exit') {
+                        const action = String(data.metadata?.action ?? '');
+                        if (action === 'pending_approval') {
+                            setPlanExit({
+                                exitId: String(data.metadata?.exit_id ?? ''),
+                                plan: data.content || '',
+                            });
+                        } else {
+                            setPlanExit(null);
+                        }
+                    }
+                    // Todo checklist: the todo_write/todo_read result renders
+                    // the full list as numbered "[x]/[~]/[ ]" lines.
+                    if (kind === 'tool_result' && (data.name === 'todo_write' || data.name === 'todo_read')) {
+                        setTodoItems(parseTodoList(String(data.content || '')));
+                    }
                     // #484 test sidebar: capture the last node result for inspection.
                     if (kind === 'result' && nodeId) {
                         setTestOutput({ nodeId, content: data.content || '' });
@@ -1262,6 +1298,26 @@ function CanvasInner() {
             }
         },
         [refreshGovernance, showToast, t]
+    );
+
+    // Plan-exit HiTL: approve/reject the exit_plan_mode transition. Rejection
+    // keeps the run in read-only plan mode; the model refines its plan.
+    const decidePlanExit = useCallback(
+        async (exitId: string, approve: boolean) => {
+            try {
+                await rpc(
+                    approve ? 'planner.approve_plan_exit' : 'planner.reject_plan_exit',
+                    { exit_id: exitId }
+                );
+                // i18n: user-facing
+                showToast(approve ? t('计划已批准', 'Plan approved') : t('计划已拒绝', 'Plan rejected'));
+                setPlanExit(null);
+            } catch (e) {
+                // i18n: user-facing
+                showToast(`${t('审批失败', 'Approval failed')}: ${String(e)}`);
+            }
+        },
+        [showToast, t]
     );
 
     // #557: answer a pending human_input node (approve with value / reject)
@@ -2754,6 +2810,35 @@ function CanvasInner() {
                         ))}
                     </div>
                 ) : null}
+                {planExit ? (
+                    <div className="rounded border border-brand/40 bg-bg-elevated px-1.5 py-1 text-[10px]">
+                        <div className="font-medium text-brand">
+                            {/* i18n: user-facing */}
+                            {t('计划待批准 (exit_plan_mode)', 'Plan awaiting approval (exit_plan_mode)')}
+                        </div>
+                        <div className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-text-secondary">
+                            {planExit.plan}
+                        </div>
+                        <div className="mt-1 flex gap-1">
+                            <button
+                                type="button"
+                                className="rounded bg-brand px-1.5 py-0.5 text-white"
+                                onClick={() => void decidePlanExit(planExit.exitId, true)}
+                            >
+                                {/* i18n: user-facing */}
+                                {t('批准计划', 'Approve plan')}
+                            </button>
+                            <button
+                                type="button"
+                                className="rounded border border-error px-1.5 py-0.5 text-error"
+                                onClick={() => void decidePlanExit(planExit.exitId, false)}
+                            >
+                                {/* i18n: user-facing */}
+                                {t('拒绝', 'Reject')}
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
                 {Object.keys(activeNodes).length > 0 && (
                     <div className="flex flex-wrap gap-1">
                         {Object.entries(activeNodes).map(([nid, kind]) => (
@@ -2789,6 +2874,21 @@ function CanvasInner() {
                         </div>
                     ))}
                 </div>
+                {todoItems.length > 0 ? (
+                    <div className="mt-2 border-t border-border pt-2">
+                        <div className="text-[11px] font-medium text-text-primary">
+                            {/* i18n: user-facing */}
+                            {t('任务清单 (todo)', 'Task checklist (todo)')} ({todoItems.length})
+                        </div>
+                        <div className="mt-1 space-y-0.5 text-[10px] text-text-secondary">
+                            {todoItems.map((item, i) => (
+                                <div key={i} className="whitespace-pre-wrap font-mono">
+                                    {item}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                ) : null}
             </div>
             <ConfirmDialog
                 open={pendingSave !== null}

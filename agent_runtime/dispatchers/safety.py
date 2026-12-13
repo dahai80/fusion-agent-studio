@@ -128,9 +128,16 @@ class SafetyDispatcher(SubDispatcher):
         action_id = params.get("action_id", "")
         if not action_id:
             return {"status": "error", "message": "action_id required"}
+        # Approval memory ("don't ask again"): optional remember scope. The
+        # runtime materializes a narrow allow rule (exact tool + exact scalar
+        # params) before resolving — session = graph layer, forever = global
+        # layer persisted to permissions.json.
+        remember = str(params.get("remember", "") or "").strip().lower() or None
+        if remember is not None and remember not in ("session", "forever"):
+            return {"status": "error", "message": "remember must be 'session' or 'forever'"}
         ok = False
         if self._daemon._runtime and hasattr(self._daemon._runtime, "approve_action"):
-            ok = self._daemon._runtime.approve_action(action_id)
+            ok = self._daemon._runtime.approve_action(action_id, remember=remember)
         if not ok:
             guard = self._daemon._get_safety()
             ok = guard.approve_action(action_id)

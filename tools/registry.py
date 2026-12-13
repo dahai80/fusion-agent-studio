@@ -96,6 +96,18 @@ class ToolRegistry:
             if role == "all" or "all" in t.roles or role in t.roles
         ]
 
+    def deferred_category_tool_names(self) -> set[str]:
+        # P1-6: names of tools that defer out of the inline prompt by
+        # category regardless of name prefix. MCP inbound tools register
+        # under the REMOTE server's raw tool name (no enforced `mcp_`
+        # prefix), so the runtime's prefix match misses them — identify them
+        # by the instance marker (MCPTool.mcp_server) instead.
+        return {
+            name
+            for name, tool in self._tools.items()
+            if getattr(tool, "mcp_server", "") or type(tool).__name__ == "MCPTool"
+        }
+
     def readonly_tool_names(self) -> set[str]:
         # N2 auto-grading: names of registered tools annotated readonly=True.
         # The permission engine auto-allows these without explicit allow rules.

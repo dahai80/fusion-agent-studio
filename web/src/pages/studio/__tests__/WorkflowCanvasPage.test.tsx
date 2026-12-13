@@ -862,3 +862,127 @@ describe('WorkflowCanvasPage create-new-graph entry (#605)', () => {
         expect(await screen.findByText(/Create failed/)).toBeInTheDocument();
     });
 });
+
+// Plan-exit HiTL + todo checklist web adaptation: the exit_plan_mode pending
+// frame surfaces an approve/reject card wired to planner.approve_plan_exit /
+// planner.reject_plan_exit; todo_write/todo_read tool results render as a
+// checklist panel.
+describe('WorkflowCanvasPage plan-exit approval + todo checklist', () => {
+    beforeEach(() => {
+        rpcMock.mockReset();
+        graphsMock.mockReset();
+        window.sessionStorage.clear();
+        window.localStorage.clear();
+    });
+
+    function fakeEventSource() {
+        class FakeES {
+            static instances: FakeES[] = [];
+            url: string;
+            closed = false;
+            onmessage: ((ev: { data: string }) => void) | null = null;
+            onerror: (() => void) | null = null;
+            constructor(url: string) {
+                this.url = url;
+                FakeES.instances.push(this);
+            }
+            close() {
+                this.closed = true;
+            }
+        }
+        vi.stubGlobal('EventSource', FakeES as unknown as typeof EventSource);
+        return FakeES;
+    }
+
+    // renderCanvas awaits the "Pending approvals" heading, which only
+    // renders with >= 1 pending action — seed one.
+    function seededRpcs(extra: Record<string, unknown> = {}) {
+        rpcMock.mockImplementation(async (method: string) => {
+            if (method === 'graph.get')
+                return {
+                    graph: {
+                        nodes: {
+                            start: { type: 'start', label: 'start' },
+                            work: { type: 'llm', label: 'Work' },
+                        },
+                        edges: [{ source_id: 'start', target_id: 'work' }],
+                        start_node_id: 'start',
+                    },
+                };
+            if (method === 'budget.status') return { remaining: 800, max_tokens: 1000 };
+            if (method === 'safety.get_pending_actions')
+                return { actions: [{ action_id: 'seed', category: 'bash' }] };
+            if (method === 'tool.list') return { tools: [] };
+            if (method in extra) return extra[method];
+            throw new Error(`unexpected rpc: ${method}`);
+        });
+        graphsMock.mockResolvedValue({ data: [] });
+    }
+
+    it('pending plan_mode_exit frame renders the approval card; approve calls planner.approve_plan_exit', async () => {
+        const FakeES = fakeEventSource();
+        seededRpcs({ 'planner.approve_plan_exit': { approved: true } });
+        const user = await renderCanvas();
+
+        await user.click(screen.getByRole('button', { name: 'Step' }));
+        await waitFor(() => expect(FakeES.instances).toHaveLength(1));
+        FakeES.instances[0].onmessage?.({
+            data: JSON.stringify({
+                type: 'plan_mode_exit',
+                node_id: 'work',
+                content: 'Step 1: write file',
+                name: 'exit_plan_mode',
+                seq: 3,
+                metadata: {
+                    plan_mode: true,
+                    exit_id: 'plan-exit-abc123',
+                    action: 'pending_approval',
+                },
+            }),
+        });
+
+        expect(
+            await screen.findByText('Plan awaiting approval (exit_plan_mode)')
+        ).toBeInTheDocument();
+        // Plan text renders in the card AND in the event feed row.
+        expect(screen.getAllByText('Step 1: write file').length).toBeGreaterThan(0);
+
+        await user.click(screen.getByRole('button', { name: 'Approve plan' }));
+        await waitFor(() =>
+            expect(rpcMock).toHaveBeenCalledWith(
+                'planner.approve_plan_exit',
+                expect.objectContaining({ exit_id: 'plan-exit-abc123' })
+            )
+        );
+        // card clears after the decision
+        await waitFor(() =>
+            expect(
+                screen.queryByText('Plan awaiting approval (exit_plan_mode)')
+            ).not.toBeInTheDocument()
+        );
+    });
+
+    it('todo_write tool_result renders the checklist panel', async () => {
+        const FakeES = fakeEventSource();
+        seededRpcs();
+        const user = await renderCanvas();
+
+        await user.click(screen.getByRole('button', { name: 'Step' }));
+        await waitFor(() => expect(FakeES.instances).toHaveLength(1));
+        FakeES.instances[0].onmessage?.({
+            data: JSON.stringify({
+                type: 'tool_result',
+                node_id: 'work',
+                name: 'todo_write',
+                content:
+                    'Todo list updated (3 items):\n1. [x] scaffold\n2. [~] implement\n3. [ ] test',
+                seq: 4,
+            }),
+        });
+
+        expect(await screen.findByText('Task checklist (todo) (3)')).toBeInTheDocument();
+        expect(screen.getByText('[x] scaffold')).toBeInTheDocument();
+        expect(screen.getByText('[~] implement')).toBeInTheDocument();
+        expect(screen.getByText('[ ] test')).toBeInTheDocument();
+    });
+});

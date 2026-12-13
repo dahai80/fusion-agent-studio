@@ -17,6 +17,7 @@
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from pathlib import Path
@@ -193,6 +194,21 @@ class TeamLead:
         self.stop_requested = False
         self.budget_remaining: int | None = None
         self.vlog = VerdictLog(team_rt.state_dir)
+        # P2-8: dependency-aware parallel dispatch. Default OFF (opt-in via
+        # FUSION_TEAM_PARALLEL=1): the verdict's primary dispatch stays the
+        # schedule anchor, and ready tasks (all blocked_by done) for OTHER
+        # budget-eligible members join the round as an asyncio.gather batch.
+        # Member budget gates stay per-member (kernel-enforced); the batch
+        # never exceeds FUSION_TEAM_PARALLEL_MAX (default 4) total dispatches.
+        self._parallel_enabled = os.environ.get("FUSION_TEAM_PARALLEL", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        try:
+            self._parallel_max = max(1, int(os.environ.get("FUSION_TEAM_PARALLEL_MAX", "4")))
+        except ValueError:
+            self._parallel_max = 4
 
     # ---------- model plumbing ----------
 
@@ -386,7 +402,7 @@ class TeamLead:
                 self.team_rt._tasks[ids[i]].blocked_by = deps
         return ids
 
-    def _pick_task(self, member_name: str):
+    def _pick_task(self, member_name: str, skip_ids: set | None = None):
         done = {tid for tid, t in self.team_rt._tasks.items() if t.status == "done"}
         for tid in sorted(self.team_rt._tasks):
             t = self.team_rt._tasks[tid]
@@ -397,6 +413,8 @@ class TeamLead:
             if t.status != "todo" and tid not in self._requeue_pending:
                 continue
             if t.assignee not in (member_name, None):
+                continue
+            if skip_ids and tid in skip_ids:
                 continue
             if all(dep in done for dep in t.blocked_by):
                 return t
@@ -495,6 +513,115 @@ class TeamLead:
         except Exception as e:
             logger.warning("team lead playbook append failed: %s", e)
 
+    # ---------- dispatch helpers (P2-8) ----------
+
+    def _make_brief(self, member, objective: str):
+        from fusion_harness.spawn_protocol import SpawnBrief
+
+        return SpawnBrief(
+            objective=objective,
+            output_format="report",
+            tool_guidance="allowlisted tools: " + ", ".join(member.tool_allowlist)
+            if member.tool_allowlist
+            else "no tools",
+            boundaries="stay within the task and allowlisted tools",
+            token_budget=member.budget_tokens,
+            concurrency=1,
+            depth=1,
+        )
+
+    def _collect_parallel_batch(self, primary_member, primary_task) -> list:
+        """Ready (member, task, objective) pairs to dispatch alongside the
+        verdict's primary dispatch. A task is ready when every blocked_by dep
+        is done (the _pick_task filter); each member takes at most one task
+        per round, each task is claimed at most once. Precondition-deferred
+        pairs are skipped (same deterministic gate as the serial path)."""
+        claimed = {primary_task.id}
+        pairs: list = []
+        for m in self._budget_eligible_members():
+            if len(pairs) >= self._parallel_max - 1:
+                break
+            if m.name == primary_member.name:
+                continue
+            # skip_ids: the primary task is still board-"todo" at collection
+            # time (transitions happen post-dispatch) — without the skip each
+            # member would re-pick it and get dropped from the batch.
+            t = self._pick_task(m.name, skip_ids=claimed)
+            if t is None:
+                continue
+            claimed.add(t.id)
+            if self._defer_if_precondition_failed(t, m.name):
+                continue
+            pairs.append((m, t, t.title or "lead plan step"))
+        return pairs
+
+    def _settle_dispatch(self, member, task, outcome) -> str:
+        """Post-dispatch board transitions + failure accounting, shared by the
+        serial and parallel paths. `outcome` is a run_member result or a
+        BaseException (from an asyncio.gather batch). Returns the result
+        summary string for the progress ledger. Raises LeadError on breaker
+        trip (3 consecutive failed dispatches) — serial semantics, even when
+        processing a batch."""
+        if isinstance(outcome, BaseException):
+            result_status = "error"
+            result_summary = ""
+            result_error = f"dispatch exception: {outcome}"
+        else:
+            result_status = str(outcome.status)
+            result_summary = str(outcome.summary or "")
+            result_error = str(outcome.error or "")
+        # Kernel run_member appends results but never transitions the task —
+        # closing a completed task is consumer-side judgment.
+        self._requeue_pending.discard(task.id)
+        if task.status == "todo":
+            self.team_rt.transition_task(task.id, "in_progress")
+        if result_status == "completed":
+            self.team_rt.transition_task(task.id, "done")
+            self.failed_dispatches = 0
+            return result_summary
+        # Issue #866 follow-up: fail visibly, stop structurally. Return the
+        # task to the pick pool (in_progress -> todo, harness transition
+        # added for this case). When the kernel refuses the edge
+        # (harness <0.49), the lead-side _requeue_pending set keeps the task
+        # pickable.
+        self.failed_dispatches += 1
+        try:
+            self.team_rt.transition_task(
+                task.id,
+                "todo",
+                reason="member dispatch %s: %s" % (result_status, result_error[:120]),
+            )
+        except Exception as e:
+            self._requeue_pending.add(task.id)
+            logger.warning("task requeue failed task=%s: %s", task.id, e)
+        self.vlog.append(
+            "dispatch_failed",
+            self.round,
+            {
+                "member": member.name,
+                "status": result_status,
+                "consecutive": self.failed_dispatches,
+            },
+        )
+        logger.warning(
+            "lead dispatch failed team=%s member=%s status=%s consecutive=%d",
+            getattr(self.team_rt.definition, "name", ""),
+            member.name,
+            result_status,
+            self.failed_dispatches,
+        )
+        if self.failed_dispatches >= 3:
+            self._block_board(
+                "lead circuit breaker: %d consecutive failed dispatches"
+                % self.failed_dispatches
+            )
+            raise LeadError(
+                "lead circuit breaker: %d consecutive failed dispatches "
+                "(last: member=%s status=%s error=%s)"
+                % (self.failed_dispatches, member.name, result_status, result_error[:200])
+            )
+        return result_summary or result_error
+
     # ---------- main loop ----------
 
     async def run(
@@ -592,80 +719,34 @@ class TeamLead:
                 if deferred:
                     self.round += 1
                     continue
-                from fusion_harness.spawn_protocol import SpawnBrief
-
-                brief = SpawnBrief(
-                    objective=str(verdict["instruction_or_question"]),
-                    output_format="report",
-                    tool_guidance="allowlisted tools: " + ", ".join(member.tool_allowlist)
-                    if member.tool_allowlist
-                    else "no tools",
-                    boundaries="stay within the task and allowlisted tools",
-                    token_budget=member.budget_tokens,
-                    concurrency=1,
-                    depth=1,
-                )
-                result = await self.team_rt.run_member(member, task.id, brief, self.agent_fn)
-                self.idle_rounds = 0
-                # Kernel run_member appends results but never transitions the
-                # task — closing a completed task is consumer-side judgment.
-                self._requeue_pending.discard(task.id)
-                if task.status == "todo":
-                    self.team_rt.transition_task(task.id, "in_progress")
-                if result.status == "completed":
-                    self.team_rt.transition_task(task.id, "done")
-                    self.failed_dispatches = 0
-                else:
-                    # Issue #866 follow-up: fail visibly, stop structurally.
-                    self.failed_dispatches += 1
-                    # Return the task to the pick pool (in_progress -> todo,
-                    # harness transition added for this case) — a wedged
-                    # in_progress task forced the lead into replan-duplicate
-                    # loops (observed t12/t13/t14 ballooning). When the
-                    # kernel refuses the edge (harness <0.49), the lead-side
-                    # _requeue_pending set keeps the task pickable.
-                    try:
-                        self.team_rt.transition_task(
-                            task.id,
-                            "todo",
-                            reason="member dispatch %s: %s"
-                            % (result.status, str(result.error or "")[:120]),
-                        )
-                    except Exception as e:
-                        self._requeue_pending.add(task.id)
-                        logger.warning("task requeue failed task=%s: %s", task.id, e)
+                # P2-8: dependency-aware parallel dispatch. The verdict's
+                # primary dispatch stays first in the batch (its result feeds
+                # the progress ledger); ready tasks for other eligible
+                # members join via asyncio.gather when FUSION_TEAM_PARALLEL=1.
+                batch = [(member, task, str(verdict["instruction_or_question"]))]
+                if self._parallel_enabled:
+                    batch.extend(self._collect_parallel_batch(member, task))
+                if len(batch) > 1:
                     self.vlog.append(
-                        "dispatch_failed",
+                        "parallel_batch",
                         self.round,
-                        {
-                            "member": member.name,
-                            "status": str(result.status),
-                            "consecutive": self.failed_dispatches,
-                        },
+                        {"size": len(batch), "tasks": [t.id for _, t, _ in batch]},
                     )
-                    logger.warning(
-                        "lead dispatch failed team=%s member=%s status=%s consecutive=%d",
-                        getattr(self.team_rt.definition, "name", ""),
-                        member.name,
-                        result.status,
-                        self.failed_dispatches,
-                    )
-                    if self.failed_dispatches >= 3:
-                        self._block_board(
-                            "lead circuit breaker: %d consecutive failed dispatches"
-                            % self.failed_dispatches
-                        )
-                        raise LeadError(
-                            "lead circuit breaker: %d consecutive failed dispatches "
-                            "(last: member=%s status=%s error=%s)"
-                            % (
-                                self.failed_dispatches,
-                                member.name,
-                                result.status,
-                                str(result.error or result.summary or "")[:200],
-                            )
-                        )
-                last_result = str(result.summary or result.error or "")
+                outcomes = await asyncio.gather(
+                    *[
+                        self.team_rt.run_member(m, t.id, self._make_brief(m, obj), self.agent_fn)
+                        for m, t, obj in batch
+                    ],
+                    return_exceptions=True,
+                )
+                self.idle_rounds = 0
+                summaries = [
+                    self._settle_dispatch(m, t, outcome)
+                    for (m, t, _obj), outcome in zip(batch, outcomes)
+                ]
+                # The primary dispatch's result feeds the progress verdict —
+                # extras only when the primary produced nothing.
+                last_result = summaries[0] or next((s for s in summaries if s), "")
                 self.round += 1
                 # Issue #864: stop_requested is honored at the top of the loop,
                 # but a member dispatch can run for ~100 minutes — without this

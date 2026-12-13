@@ -41,6 +41,25 @@ def _rpc_auth_enforce_default_off(monkeypatch):
     monkeypatch.setenv("FUSION_AUTH_ENFORCE", "0")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_permissions_file(monkeypatch, tmp_path):
+    # Approval-memory isolation: PERMISSIONS_FILE inside fusion_harness is
+    # derived from Path.home(), NOT from FUSION_AGENT_STUDIO_HOME — the #591
+    # env redirect does not cover it. Without this patch, any test calling
+    # PermissionEngine.save_to_file() (e.g. approval-memory "forever" rules)
+    # writes the real ~/.fusion-agent-studio/permissions.json, and every
+    # later AgentRuntime in the run loads those rules back, arming its
+    # permission engine and changing default-mode behavior for unrelated
+    # tests. Function-scoped tmp_path: engines created later in the same
+    # pytest run must not inherit earlier tests' persisted rules (read at
+    # call time, so the module-global patch covers both save_to_file and
+    # init-time load).
+
+    import fusion_harness.permissions as _fp
+
+    monkeypatch.setattr(_fp, "PERMISSIONS_FILE", tmp_path / "permissions.json")
+
+
 def pytest_collection_modifyitems(config, items):
     # #591: run the data-home pollution guard last, after every other test.
     guard_first = None

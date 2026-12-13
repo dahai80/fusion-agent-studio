@@ -13,6 +13,7 @@ import json
 import os
 import time
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from .budget_engine import RunBudget, RunBudgetTracker
@@ -25,8 +26,19 @@ from .prompt_templates import PromptTemplateManager
 from .sub_graph import SubGraphRegistry
 from .token_budget import TokenBudget
 from .tool_pipeline import PipelineScopedFunnel
+from .tool_pruner import PROTECTED_TOOL_PREFIXES
 from .trajectory_writer import get_trajectory_writer
 from .variable_manager import VariableManager
+
+# P1-6: tool-name prefixes deferred out of the inline prompt by default
+# (schema recoverable via tool_search; the tool itself stays callable by
+# name). MCP inbound tools and per-agent capability tools (`bt_*`, see
+# capability_tools.py) are high-count low-frequency — a pure per-request
+# schema tax. Mirrors tool_pruner.RARE_TOOL_PREFIXES.
+_DEFAULT_DEFERRED_PREFIXES = ("mcp_", "bt_")
+# Protected work-surface tools are the LAST to defer when over the inline
+# cap (same prefix list tool_pruner never proposes for pruning).
+_PROTECTED_INLINE_PREFIXES = PROTECTED_TOOL_PREFIXES
 
 if TYPE_CHECKING:
     from server.fusion_mlx_client import FusionMLXClient
@@ -154,6 +166,20 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         # nodes awaiting approval (mirrors _safety_futures pattern).
         self.plan_mode: bool = False
         self._plan_futures: dict[str, asyncio.Future[bool]] = {}
+        # Plan-exit HiTL: exit_plan_mode no longer self-approves. The sentinel
+        # handler parks on a future here until an operator resolves it via
+        # planner.approve_plan_exit / planner.reject_plan_exit. The LLM saw
+        # its own "Plan approved" echoed back before — a model could unlock
+        # write tools without any human in the loop. Kill switch:
+        # FUSION_PLAN_EXIT_APPROVAL=0 restores the legacy auto-approve.
+        self._plan_exit_futures: dict[str, asyncio.Future[bool]] = {}
+        self._plan_exit_approval = os.environ.get(
+            "FUSION_PLAN_EXIT_APPROVAL", "1"
+        ).strip().lower() not in ("0", "false", "no")
+        try:
+            self._plan_exit_timeout = float(os.environ.get("FUSION_PLAN_EXIT_TIMEOUT", "300"))
+        except ValueError:
+            self._plan_exit_timeout = 300.0
         # #557/#756 human_input HiTL: queue mechanics run on
         # fusion_harness.HumanGate (persistent JSON queue under studio home,
         # single-winner resolve, lazy expiry). Materialized lazily — see
@@ -176,6 +202,26 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             "0",
             "false",
             "no",
+        )
+        # P1-5 project context: deterministic always-on instruction loading
+        # (CONTEXT.md / CLAUDE.md compat). ON by default; a missing context
+        # file costs nothing (zero-output path). Opt-out:
+        # FUSION_PROJECT_CONTEXT=0.
+        self._project_context_enabled = os.environ.get(
+            "FUSION_PROJECT_CONTEXT", "1"
+        ).strip().lower() not in (
+            "0",
+            "false",
+            "no",
+        )
+        # P2-9: prompt-cache hint — LLM calls carry prompt_cache_key=
+        # session:<id> (OpenAI-compatible extension field). Off by default:
+        # usefulness depends on fusion-gateway honoring it for KV/prefix
+        # routing; upstreams that don't know the field ignore it.
+        self._prompt_cache_enabled = os.environ.get("FUSION_PROMPT_CACHE", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
         )
         # #498: LLM-facing SKILL.md surface — see _register_skill_tools().
         # NOT wired here: subagent/orchestrator pass caller-owned filtered
@@ -304,6 +350,17 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             logger.info("tool usage ledger wired: %s", self.tool_usage_ledger.path)
         except Exception as e:
             logger.warning("tool usage ledger unavailable: %s", e)
+        # P1-6 step 2: turn the pruner's telemetry into action — tools unused
+        # for N consecutive sessions (pruner proposals, same thresholds) are
+        # deferred out of the inline prompt (recoverable via tool_search).
+        # Default OFF (the ledger needs a few sessions of data before
+        # proposals mean anything): FUSION_TOOL_AUTO_DEFER=1 to enable.
+        self._tool_auto_defer = os.environ.get("FUSION_TOOL_AUTO_DEFER", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        self._auto_defer_cache: tuple[float, frozenset] | None = None
         # PRD N4: subagent protocol. #487: subagent_spawn is ON by default
         # (opt-out FUSION_SUBAGENT_TOOLS=0/false/no) — delegation must be
         # visible to the model without an undocumented env var. Registration
@@ -954,6 +1011,24 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             {"input": initial_input, "graph_id": graph.id},
         )
 
+        # P1-5 project context: deterministic always-on instructions
+        # (CONTEXT.md / .claude/CLAUDE.md compat). Injected BEFORE the
+        # similarity-based memory recall so fixed conventions precede
+        # recalled fragments. Opt-out: FUSION_PROJECT_CONTEXT=0.
+        if self._project_context_enabled:
+            try:
+                from .project_context import load_project_context
+
+                proj_ctx = load_project_context()
+            except Exception as e:
+                logger.warning("project context load failed: %s", e)
+                proj_ctx = ""
+            if proj_ctx:
+                ctx.add_message("system", f"[Project context]:\n{proj_ctx}")
+                hp = ctx.hit_provenance.setdefault("context_hits", [])
+                hp.append({"chars": len(proj_ctx), "at": round(time.time(), 3)})
+                logger.info("project context injected (%d chars)", len(proj_ctx))
+
         if self.memory_engine and initial_input:
             # N15/#354: recall injection token budget hard cap — memory must
             # not crowd out working context.
@@ -994,15 +1069,47 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             tools_schema.extend(self._dynamic_tool_schemas())
         # N6/#343: defer schemas past the inline limit — tool stays callable
         # by name (registry resolves), schema discoverable via tool_search.
-        if self._toolsearch_enabled:
+        # P1-6: category-based deferral first — high-count low-frequency
+        # categories (MCP inbound, per-agent capability tools `bt_*`) are a
+        # pure per-request schema tax (tool_pruner's own motivation note);
+        # they defer by default instead of by list position. Work-surface
+        # tools (PROTECTED_TOOL_PREFIXES, same list tool_pruner protects from
+        # pruning) are the last to defer. Opt-out of the whole mechanism:
+        # FUSION_TOOLSEARCH=0.
+        if self._toolsearch_enabled and tools_schema:
             inline_cap = int(os.environ.get("TOOLSEARCH_INLINE_LIMIT", "25"))
-            if len(tools_schema) > inline_cap:
-                deferred = [s["function"]["name"] for s in tools_schema[inline_cap:]]
-                tools_schema = tools_schema[:inline_cap]
+            # MCP inbound tools register under the remote server's raw name —
+            # identify them by instance marker, not just the mcp_ prefix.
+            deferred_names = self.tools.deferred_category_tool_names()
+            if self._tool_auto_defer:
+                deferred_names = deferred_names | self._auto_deferred_names()
+
+            def _is_deferred(name: str) -> bool:
+                return name in deferred_names or name.startswith(_DEFAULT_DEFERRED_PREFIXES)
+
+            always_deferred = [s for s in tools_schema if _is_deferred(s["function"]["name"])]
+            keep = [s for s in tools_schema if not _is_deferred(s["function"]["name"])]
+            overflow = max(0, len(keep) - inline_cap)
+            if overflow:
+                protected_last = sorted(
+                    keep,
+                    key=lambda s: s.get("function", {}).get("name", "").startswith(
+                        _PROTECTED_INLINE_PREFIXES
+                    ),
+                    # stable sort: protected tools sink to the tail
+                )
+                deferred_batch = protected_last[:overflow]
+                keep = protected_last[overflow:]
+                always_deferred = deferred_batch + always_deferred
+            if always_deferred:
+                deferred_names = [s["function"]["name"] for s in always_deferred]
+                tools_schema = keep
                 logger.info(
-                    "ToolSearch deferral: %d schemas deferred (inline cap %d)",
-                    len(deferred),
+                    "ToolSearch deferral: %d schemas deferred (inline %d, cap %d): %s",
+                    len(deferred_names),
+                    len(tools_schema),
                     inline_cap,
+                    ",".join(deferred_names[:8]) + ("…" if len(deferred_names) > 8 else ""),
                 )
 
         current_node_id = graph.start_node_id
@@ -1692,13 +1799,46 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             return
         reaped = 0
         for key in keys:
-            for registry in (self._safety_futures, self._plan_futures):
+            for registry in (self._safety_futures, self._plan_futures, self._plan_exit_futures):
                 fut = registry.pop(key, None)
                 if fut is not None and not fut.done():
                     fut.cancel()
                     reaped += 1
         if reaped:
             logger.warning("A-1 reaped %d stranded futures for exec_id=%s", reaped, exec_id)
+
+    def _auto_deferred_names(self) -> frozenset:
+        # P1-6 step 2: ledger-driven deferral. Reads the pruner's proposals
+        # (work-surface/control-plane tools are already excluded there) and
+        # caches by ledger mtime — the ledger only changes when a session
+        # records usage, so per-run reads are cheap. Newly deferred tools are
+        # logged once so operators can see what left the inline prompt.
+        ledger = getattr(self, "tool_usage_ledger", None)
+        if ledger is None:
+            return frozenset()
+        try:
+            mtime = Path(ledger.path).stat().st_mtime
+        except OSError:
+            return frozenset()
+        cached = self._auto_defer_cache
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        try:
+            loaded = [t["name"] for t in self.tools.list_tools()]
+            proposals = ledger.proposals(loaded_tools=loaded)
+        except Exception as e:
+            logger.warning("tool auto-defer proposals failed: %s", e)
+            return cached[1] if cached is not None else frozenset()
+        names = frozenset(p["tool"] for p in proposals)
+        newly = names - (cached[1] if cached is not None else frozenset())
+        if newly:
+            logger.info(
+                "tool auto-defer: %d tool(s) newly deferred after inactivity: %s",
+                len(names),
+                ",".join(sorted(names)[:12]),
+            )
+        self._auto_defer_cache = (mtime, names)
+        return names
 
     def _seed_ctx_variables(self, ctx: AgentContext) -> None:
         # Audit A-1/A-2 Tier3: ctx.variables seeding. Shared by the dispatch entry and

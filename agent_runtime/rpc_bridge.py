@@ -283,6 +283,10 @@ WEB_RPC_ALLOWLIST: frozenset[str] = frozenset(
         "planner.get_plan",
         "planner.list_plans",
         "planner.approve_plan",
+        # Plan-exit HiTL: the operator-side approve/reject for the
+        # exit_plan_mode transition (LLM can no longer self-approve).
+        "planner.approve_plan_exit",
+        "planner.reject_plan_exit",
         # #730: guided triage — one LLM call chapter-sorts the pending review
         # set; read-only surface (returns a manifest, mutates nothing).
         "review.triage",
@@ -316,7 +320,9 @@ _MUTATING_VERBS = frozenset(
         "apply",
         "approve",
         "approve_plan",
+        "approve_plan_exit",
         "reject",
+        "reject_plan_exit",
         "set",
         "add",
         "add_skill",

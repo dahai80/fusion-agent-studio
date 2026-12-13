@@ -17,6 +17,10 @@ class PlannerDispatcher(SubDispatcher):
             "planner.get_plan": self._handle_planner_get_plan,
             "planner.approve_plan": self._handle_planner_approve_plan,
             "planner.reject_plan": self._handle_planner_reject_plan,
+            # Plan-exit HiTL: resolve the exit_plan_mode approval future
+            # (LLM can no longer self-approve the plan->execution flip).
+            "planner.approve_plan_exit": self._handle_planner_approve_plan_exit,
+            "planner.reject_plan_exit": self._handle_planner_reject_plan_exit,
             "planner.execute_step": self._handle_planner_execute_step,
             "planner.execute_plan": self._handle_planner_execute_plan,
             "planner.list_plans": self._handle_planner_list_plans,
@@ -134,6 +138,33 @@ class PlannerDispatcher(SubDispatcher):
         if hasattr(rt, "reject_plan_in_graph"):
             rt.reject_plan_in_graph(plan_id)
         logger.info("planner.reject_plan: plan_id=%s ok=%s", plan_id, ok)
+        return {"rejected": ok}
+
+    async def _handle_planner_approve_plan_exit(self, params: dict) -> dict:
+        # Plan-exit HiTL: approve the exit_plan_mode transition. Resolves the
+        # runtime future; the sentinel handler then flips plan_mode off and
+        # the run proceeds to execution.
+        exit_id = params.get("exit_id", "")
+        rt = self._daemon._get_runtime()
+        if not hasattr(rt, "approve_plan_exit"):
+            return {"status": "error", "message": "runtime does not support plan-exit approval"}
+        ok = rt.approve_plan_exit(exit_id)
+        logger.info("planner.approve_plan_exit: exit_id=%s ok=%s", exit_id, ok)
+        return {"approved": ok}
+
+    async def _handle_planner_reject_plan_exit(self, params: dict) -> dict:
+        # Plan-exit HiTL: reject the exit_plan_mode transition. The run stays
+        # in plan_mode; the LLM sees the rejection as its tool result and can
+        # refine the plan (reason, optional, rides the runtime log).
+        exit_id = params.get("exit_id", "")
+        reason = params.get("reason", "")
+        rt = self._daemon._get_runtime()
+        if not hasattr(rt, "reject_plan_exit"):
+            return {"status": "error", "message": "runtime does not support plan-exit approval"}
+        ok = rt.reject_plan_exit(exit_id)
+        if ok and reason:
+            logger.info("planner.reject_plan_exit: exit_id=%s reason=%s", exit_id, reason)
+        logger.info("planner.reject_plan_exit: exit_id=%s ok=%s", exit_id, ok)
         return {"rejected": ok}
 
     async def _handle_planner_execute_step(self, params: dict) -> dict:

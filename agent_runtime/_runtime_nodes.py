@@ -13,6 +13,7 @@ import json
 import os
 import re
 from typing import Any, AsyncIterator
+from uuid import uuid4
 
 from tools.plan_tools import EXIT_PLAN_MODE_SENTINEL
 
@@ -25,6 +26,11 @@ from ._runtime_helpers import (
 )
 from .context import AgentContext, AgentEvent, AgentEventType
 from .graph import AgentGraph, NodeConfig
+
+# Cap for hook-injected context lines (additional_context / system_message).
+# Hooks are untrusted-ish extension points; a runaway hook should not be able
+# to flood the context window in one POST event.
+_HOOK_CONTEXT_MAX_CHARS = 2000
 from .guardrails_client import (
     REDACTION_NOTICE,
     check_llm_input,
@@ -32,6 +38,7 @@ from .guardrails_client import (
     guardrails_enabled,
 )
 from .json_schema import JsonSchemaValidator
+from .reminders import format_reminder, inject_reminder
 from .variable_manager import VariableManager
 
 
@@ -209,20 +216,24 @@ class _NodeExecutorsMixin:
             messages.append({"role": "system", "content": node_prompt})
 
         if self.artifact_manager and hasattr(ctx, "agent_id"):
-            # WF-1: anti-forgetting turn counter
+            # WF-1: anti-forgetting turn counter — now rides the unified
+            # reminders channel (uniform tag + dedup + provenance, P2-10).
             ctx.artifact_turn_count += 1
             if ctx.artifact_turn_count % 5 == 0 and ctx.artifact_turn_count > 0:
                 summary = self.artifact_manager.get_active_artifacts_context(ctx.agent_id, limit=10)
                 if summary:
-                    ctx.add_message(
-                        "system",
-                        f"[Anti-Forgetting Artifact Summary — turn {ctx.artifact_turn_count}]\n{summary}",
+                    injected = inject_reminder(
+                        ctx,
+                        "artifact_summary",
+                        f"Active artifacts (turn {ctx.artifact_turn_count}):\n{summary}",
+                        node_id=node.label,
                     )
-                    logger.info(
-                        "WF-1 anti-forgetting summary injected: turn=%d agent=%s",
-                        ctx.artifact_turn_count,
-                        ctx.agent_id,
-                    )
+                    if injected:
+                        logger.info(
+                            "WF-1 anti-forgetting summary injected: turn=%d agent=%s",
+                            ctx.artifact_turn_count,
+                            ctx.agent_id,
+                        )
 
             context_window = getattr(self, "_context_window_override", 32768)
             artifact_result = self.artifact_manager.get_active_artifacts_context_budget_aware(
@@ -392,6 +403,16 @@ class _NodeExecutorsMixin:
             yield AgentEvent(type=AgentEventType.ERROR, content=block_reason)
             return
 
+        # P2-9: prompt-cache hint. When enabled, every LLM call for a session
+        # carries prompt_cache_key=session:<id> — OpenAI-compatible extension
+        # field; fusion-gateway can route to a warm KV/prefix cache, upstreams
+        # that don't know the field ignore it. Off by default (depends on
+        # gateway support): FUSION_PROMPT_CACHE=1 to enable. Pairs with the
+        # #541 byte-stable messages[0] convention for real hit rates.
+        cache_kwargs: dict = {}
+        if self._prompt_cache_enabled and getattr(ctx, "session_id", ""):
+            cache_kwargs["prompt_cache_key"] = f"session:{ctx.session_id}"
+
         # C13: llm.call span — covers both streaming/non-streaming paths,
         # carries prompt/completion_tokens at end.
         llm_span = None
@@ -422,6 +443,7 @@ class _NodeExecutorsMixin:
                     temperature=node.temperature,
                     effort=effort or None,
                     tool_choice=node.tool_choice or None,
+                    **cache_kwargs,
                 ):
                     delta_content = chunk.get("delta_content", "")
                     delta_tool_calls = chunk.get("delta_tool_calls")
@@ -500,6 +522,7 @@ class _NodeExecutorsMixin:
                                         max_tokens=node.max_tokens,
                                         temperature=node.temperature,
                                         effort=effort or None,
+                                        **cache_kwargs,
                                     ),
                                     timeout=_llm_call_timeout(),
                                 )
@@ -526,6 +549,7 @@ class _NodeExecutorsMixin:
                         temperature=node.temperature,
                         effort=effort or None,
                         tool_choice=node.tool_choice or None,
+                        **cache_kwargs,
                     ),
                     timeout=_llm_call_timeout(),
                 )
@@ -744,7 +768,8 @@ class _NodeExecutorsMixin:
                     ctx.add_message("tool", result_str, tool_call_id=tcid, is_error=is_error)
                     ctx.messages[-1]["_node_id"] = node.label
                     post_event = "POST_TOOL_USE_FAILURE" if is_error else "POST_TOOL_USE"
-                    await self._fire_tool_hooks(post_event, fn, fa, result_str)
+                    hook_res = await self._fire_tool_hooks(post_event, fn, fa, result_str)
+                    self._apply_hook_context(ctx, hook_res, fn, node.label)
                     yield AgentEvent(
                         type=AgentEventType.TOOL_RESULT,
                         content=result_str,
@@ -781,7 +806,9 @@ class _NodeExecutorsMixin:
                         result = (
                             f"Blocked: plan_mode is active (read-only explore). "
                             f"Tool '{func_name}' writes state. Present your plan, "
-                            f"then call exit_plan_mode to transition to execution."
+                            f"then call exit_plan_mode to transition to execution. "
+                            f"After approval, record the plan steps with "
+                            f"todo_write and keep it updated as you work."
                         )
                         logger.info(
                             "plan_mode blocked write tool=%s node=%s",
@@ -1067,30 +1094,112 @@ class _NodeExecutorsMixin:
                             except Exception as e:
                                 logger.warning("telemetry end_span tool.call failed: %s", e)
 
-                    # C6: detect exit_plan_mode sentinel -> flip plan_mode off.
-                    # The tool returns the sentinel prefix + plan content; we strip
-                    # the sentinel so the stored message is the clean plan text.
+                    # C6 / plan-exit HiTL: detect the exit_plan_mode sentinel.
+                    # The tool returns the sentinel prefix + plan content; we
+                    # strip the sentinel so the stored message is the clean
+                    # plan text. The flip itself is now gated behind operator
+                    # approval (planner.approve_plan_exit / reject_plan_exit
+                    # RPC resolve the future); the LLM can no longer unlock
+                    # write tools by calling the tool alone. Legacy behavior
+                    # (self-approve) via FUSION_PLAN_EXIT_APPROVAL=0.
                     if (
                         func_name == "exit_plan_mode"
                         and isinstance(result, str)
                         and result.startswith(EXIT_PLAN_MODE_SENTINEL)
                     ):
                         plan_text = result[len(EXIT_PLAN_MODE_SENTINEL) :]
-                        ctx.plan_mode = False
-                        result = f"Plan approved. Transitioning to execution.\n{plan_text}"
+                        exit_id = f"plan-exit-{uuid4().hex[:12]}"
+                        approved = True
+                        timed_out = False
+                        if self._plan_exit_approval:
+                            loop = asyncio.get_running_loop()
+                            future: asyncio.Future[bool] = loop.create_future()
+                            self._plan_exit_futures[exit_id] = future
+                            # Audit A-1 Tier1: register the owning exec; reap
+                            # as the exception-path safety net (same pattern
+                            # as the planner-node approval future).
+                            self._register_exec_future(ctx.session_id, exit_id)
+                            logger.info(
+                                "exit_plan_mode: blocking for approval exit_id=%s "
+                                "node=%s plan_len=%d timeout=%.0fs",
+                                exit_id,
+                                node.label,
+                                len(plan_text),
+                                self._plan_exit_timeout,
+                            )
+                            yield AgentEvent(
+                                type=AgentEventType.PLAN_MODE_EXIT,
+                                content=plan_text,
+                                name="exit_plan_mode",
+                                node_id=node.label,
+                                metadata={
+                                    "plan_mode": True,
+                                    "exit_id": exit_id,
+                                    "action": "pending_approval",
+                                },
+                            )
+                            try:
+                                approved = await asyncio.wait_for(
+                                    future, timeout=self._plan_exit_timeout
+                                )
+                            except asyncio.TimeoutError:
+                                self._plan_exit_futures.pop(exit_id, None)
+                                approved = False
+                                timed_out = True
+                            else:
+                                self._plan_exit_futures.pop(exit_id, None)
+                        if approved:
+                            ctx.plan_mode = False
+                            result = f"Plan approved. Transitioning to execution.\n{plan_text}"
+                            logger.info(
+                                "exit_plan_mode: plan_mode->False node=%s exit_id=%s plan_len=%d",
+                                node.label,
+                                exit_id,
+                                len(plan_text),
+                            )
+                            ctx.add_message("tool", result, tool_call_id=tc.get("id", ""))
+                            ctx.messages[-1]["_node_id"] = node.label
+                            yield AgentEvent(
+                                type=AgentEventType.PLAN_MODE_EXIT,
+                                content=plan_text,
+                                name="exit_plan_mode",
+                                node_id=node.label,
+                                metadata={
+                                    "plan_mode": False,
+                                    "exit_id": exit_id,
+                                    "action": "approved",
+                                },
+                            )
+                            continue
+                        # Rejected or timed out: stay in plan_mode (read-only
+                        # continues — safe), feed the rejection back as the
+                        # tool result so the LLM can refine the plan instead
+                        # of the run dying (planner-node reject semantics,
+                        # minus the ctx.error kill).
+                        reason = (
+                            "timed out awaiting operator approval"
+                            if timed_out
+                            else "rejected by operator"
+                        )
+                        result = (
+                            f"Plan {reason}. Stay in read-only plan mode: refine the "
+                            f"plan and call exit_plan_mode again when ready."
+                        )
                         logger.info(
-                            "exit_plan_mode: plan_mode->False node=%s plan_len=%d",
-                            node.label,
-                            len(plan_text),
+                            "exit_plan_mode: %s exit_id=%s node=%s", reason, exit_id, node.label
                         )
                         ctx.add_message("tool", result, tool_call_id=tc.get("id", ""))
                         ctx.messages[-1]["_node_id"] = node.label
                         yield AgentEvent(
                             type=AgentEventType.PLAN_MODE_EXIT,
-                            content=plan_text,
+                            content=result,
                             name="exit_plan_mode",
                             node_id=node.label,
-                            metadata={"plan_mode": False},
+                            metadata={
+                                "plan_mode": True,
+                                "exit_id": exit_id,
+                                "action": "timeout" if timed_out else "rejected",
+                            },
                         )
                         continue
 
@@ -1106,7 +1215,10 @@ class _NodeExecutorsMixin:
                     post_event = (
                         "POST_TOOL_USE_FAILURE" if is_tool_error else "POST_TOOL_USE"
                     )
-                    await self._fire_tool_hooks(post_event, func_name, func_args, str(result))
+                    hook_res = await self._fire_tool_hooks(
+                        post_event, func_name, func_args, str(result)
+                    )
+                    self._apply_hook_context(ctx, hook_res, func_name, node.label)
 
                     yield AgentEvent(
                         type=AgentEventType.TOOL_RESULT,
@@ -1229,6 +1341,7 @@ class _NodeExecutorsMixin:
                                 temperature=node.temperature,
                                 effort=node.effort or None,
                                 tool_choice=node.tool_choice or None,
+                                **cache_kwargs,
                             ),
                             timeout=_llm_call_timeout(),
                         )
@@ -1583,6 +1696,40 @@ class _NodeExecutorsMixin:
         except Exception as e:
             logger.warning("hook fire error event=%s tool=%s err=%s", event, tool_name, e)
             return None
+
+    def _apply_hook_context(
+        self, ctx: AgentContext, hook_result: Any, tool_name: str, node_label: str
+    ) -> None:
+        # Hook context write-back (P2-10: rides the unified reminders format
+        # — kind "hook:<tool>"). HookResult.additional_context /
+        # system_message were returned by hooks.fire() but dropped on the
+        # floor — hooks could observe tool results yet never brief the model.
+        # Both fields append the tagged note to the trailing tool-result
+        # message (the agent loop's continuation predicate keys on the last
+        # message being role=="tool", so a standalone system message here
+        # would silently end the loop after one round). When no tool message
+        # trails (defensive), fall back to a role="system" message via the
+        # reminders channel. Compaction reclaims these lines with the host
+        # message.
+        if hook_result is None:
+            return
+        texts = []
+        for attr in ("additional_context", "system_message"):
+            val = getattr(hook_result, attr, None)
+            if val:
+                texts.append(str(val))
+        for text in texts:
+            note = format_reminder(f"hook:{tool_name}", text, max_chars=_HOOK_CONTEXT_MAX_CHARS)
+            if not note:
+                continue
+            last = ctx.messages[-1] if ctx.messages else None
+            if last is not None and last.get("role") == "tool":
+                if str(last.get("content", "")).endswith(note):
+                    continue  # identical note already attached — don't repeat
+                last["content"] = f"{last.get('content', '')}\n{note}"
+                last.setdefault("_node_id", node_label)
+            else:
+                inject_reminder(ctx, f"hook:{tool_name}", text, node_id=node_label)
 
     async def _execute_tool_node(
         self, ctx: AgentContext, node: NodeConfig, graph: AgentGraph

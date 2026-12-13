@@ -1457,6 +1457,10 @@ class DaemonServer:
             "budget.status": self._handle_budget_status,
             "context.compact": self._handle_context_compact,
             "context.usage": self._handle_context_usage,
+            # P1-5: deterministic project context (CONTEXT.md / CLAUDE.md
+            # compat) — read/edit surface for the GUI.
+            "project_context.get": self._handle_project_context_get,
+            "project_context.put": self._handle_project_context_put,
             "env.health_check": self._handle_env_health_check,
             "env.repair": self._handle_env_repair,
             "env.repair_all": self._handle_env_repair_all,
@@ -1625,6 +1629,46 @@ class DaemonServer:
             "warning_threshold": compactor.config.warning_threshold(),
             "error_threshold": compactor.config.error_threshold(),
         }
+
+    async def _handle_project_context_get(self, params: dict) -> dict:
+        # P1-5: read the deterministic project context block. Returns the
+        # sources' resolved paths plus the rendered text so the GUI can
+        # distinguish user-level from project-level sections.
+        from .project_context import (
+            _PER_FILE_MAX_CHARS,
+            _TOTAL_MAX_CHARS,
+            load_project_context,
+        )
+
+        text = load_project_context(str(params.get("project_dir", "") or ""))
+        return {
+            "content": text,
+            "chars": len(text),
+            "per_file_max": _PER_FILE_MAX_CHARS,
+            "total_max": _TOTAL_MAX_CHARS,
+        }
+
+    async def _handle_project_context_put(self, params: dict) -> dict:
+        # P1-5: write the user-level context file (~/.fusion-agent-studio/
+        # CONTEXT.md). Project-level files live inside possibly-shared
+        # checkouts — the daemon only writes the user-level one; the GUI
+        # edits project files through the workspace's own file surface.
+        from . import project_context as pc
+
+        content = params.get("content")
+        if not isinstance(content, str):
+            return {"status": "error", "message": "content (string) required"}
+        if len(content) > pc._PER_FILE_MAX_CHARS:
+            return {
+                "status": "error",
+                "message": f"content exceeds per-file cap ({pc._PER_FILE_MAX_CHARS} chars)",
+            }
+        path = pc.studio_home() / pc.CONTEXT_FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        pc.clear_context_cache()
+        logger.info("project_context.put: wrote %s (%d chars)", path, len(content))
+        return {"status": "ok", "path": str(path), "chars": len(content)}
 
     @staticmethod
     def _success_response(msg_id: Any, result: Any) -> dict:
