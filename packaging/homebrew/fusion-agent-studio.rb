@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.20 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.21 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/e2/c6/fd03ff7852214cf24f29c3cc26b93c4b9c4ae1d0cb97056100d98c750c02/fusion_agent_studio-0.19.20.tar.gz"
-  sha256 "a972b996e1f3d338b79e49e778abed55fcc5f3ede146f7c1962e2980b5f1049c"
+  url "https://files.pythonhosted.org/packages/38/38/ccd9fe50911e4d651ed2fb999bc67c3eda383a08ef539eb8b1a37c144927/fusion_agent_studio-0.19.21.tar.gz"
+  sha256 "53cf1fc133236be19485050907a692011caea09d31cec941339345cf5f2af5b2"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -57,8 +57,8 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/df/48/610571d52434f658a11439e19273e8231c3de266533137153d998c017670/fastapi-0.166.0-py3-none-any.whl"
-    sha256 "1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011"
+    url "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl"
+    sha256 "9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
@@ -85,8 +85,8 @@ class FusionAgentStudio < Formula
     sha256 "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1"
   end
   resource "idna" do
-    url "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl"
-    sha256 "387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7"
+    url "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+    sha256 "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
   end
   resource "multidict" do
     url "https://files.pythonhosted.org/packages/9d/96/1aaad0e5df33f1f5af21775c411349c0234a6edd581ea403bc81919a6eab/multidict-7.2.1-py3-none-any.whl"
