@@ -16,6 +16,7 @@
 # Auth: teams.* handlers are NOT in rpc_auth.PRE_AUTH_ALLOWLIST, so they sit
 # at the same protection level as subagent.run (#326 deny-by-default flow).
 import inspect
+import json
 import logging
 import os
 
@@ -183,8 +184,31 @@ def _init_spec_file(state_dir: str, team_name: str, initial_text: str):
 
 
 class TeamsDispatcher(SubDispatcher):
+    # Issue #895: team state must survive daemon restarts. Every handler
+    # entry restores persisted teams once; handlers whose success mutates
+    # durable state also flush a persistence snapshot after they return.
+    _PERSIST_AFTER = frozenset(
+        {
+            "teams.register",
+            "teams.add_task",
+            "teams.transition",
+            "teams.claim_task",
+            "teams.run_member",
+            "teams.send",
+            "teams.broadcast",
+            "teams.inbox_respond",
+            "teams.memory_write",
+            "teams.pause",
+            "teams.resume",
+            "teams.supplement",
+            "teams.wakeup_create",
+            "teams.lead_start",
+            "teams.lead_stop",
+        }
+    )
+
     def get_handlers(self) -> dict:
-        return {
+        handlers = {
             "teams.register": self._handle_register,
             "teams.add_task": self._handle_add_task,
             "teams.transition": self._handle_transition,
@@ -216,6 +240,147 @@ class TeamsDispatcher(SubDispatcher):
             "teams.supplement": self._handle_supplement,
             "teams.wakeup_create": self._handle_wakeup_create,
         }
+        wrapped = {}
+        for name, handler in handlers.items():
+            handler = self._restore_wrapper(handler)
+            if name in self._PERSIST_AFTER:
+                handler = self._persist_wrapper(handler)
+            wrapped[name] = handler
+        return wrapped
+
+    # ---------- teams persistence (#895) ----------
+
+    def _persistence(self):
+        p = getattr(self, "_teams_persistence", None)
+        if p is None:
+            from ..teams_persistence import TeamsPersistence
+
+            p = TeamsPersistence()
+            self._teams_persistence = p
+        return p
+
+    def _definition_params(self) -> dict:
+        params = getattr(self, "_teams_definition_params", None)
+        if params is None:
+            params = {}
+            self._teams_definition_params = params
+        return params
+
+    def _restore_wrapper(self, handler):
+        async def wrapped(params):
+            await self._ensure_restored()
+            return await handler(params)
+
+        # Keep the handler-access contract: callers use
+        # daemon._get_handler(method).__self__ to reach the dispatcher.
+        wrapped.__self__ = self
+        return wrapped
+
+    def _persist_wrapper(self, handler):
+        async def wrapped(params):
+            await self._ensure_restored()
+            persistence = self._persistence()
+            if persistence.failed:
+                return {
+                    "status": "error",
+                    "reason_code": "teams_persistence_failed",
+                    "message": (
+                        "team state persistence is unavailable; refusing "
+                        "mutation instead of silently running memory-only "
+                        "(issue #895 fail-visible policy)"
+                    ),
+                }
+            res = await handler(params)
+            errored = isinstance(res, dict) and (
+                res.get("status") == "error" or res.get("error")
+            )
+            if not errored:
+                team = str(params.get("team", "") or "")
+                if not team and isinstance(params.get("definition"), dict):
+                    team = str(params["definition"].get("name", "") or "")
+                if team:
+                    try:
+                        self._persist_team(team)
+                    except Exception as e:
+                        logger.error("teams persistence flush failed team=%s err=%s", team, e)
+                        persistence.failed = True
+            return res
+
+        wrapped.__self__ = self
+        return wrapped
+
+    def _persist_team(self, name: str) -> None:
+        persistence = self._persistence()
+        if persistence.failed:
+            raise RuntimeError(
+                "teams persistence unavailable; refusing team mutations (issue #895)"
+            )
+        team_rt = self._get(name)
+        if team_rt is None:
+            return
+        harness = dict(getattr(team_rt, "_member_spent", {}) or {})
+        dispatcher = {
+            key[1]: value
+            for key, value in self._spend_ledger().items()
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == name
+        }
+        persistence.save(
+            name,
+            self._definition_params().get(name) or {},
+            team_rt,
+            harness,
+            dispatcher,
+        )
+
+    def _flush_lead_checkpoint(self, team: str) -> None:
+        # Issue #895: lead-round persistence flush; failures log but never
+        # kill the lead — the fail-visible gate refuses future mutations.
+        try:
+            self._persist_team(team)
+        except Exception as e:
+            logger.error("teams persistence lead checkpoint failed team=%s err=%s", team, e)
+
+    async def _ensure_restored(self) -> None:
+        if getattr(self, "_teams_restored", False):
+            return
+        self._teams_restored = True
+        persistence = self._persistence()
+        if persistence.failed:
+            logger.error(
+                "teams persistence unavailable dir=%s — teams.* mutations will "
+                "be refused until the operator fixes the state directory",
+                persistence.root,
+            )
+            return
+
+        async def _register(params):
+            res = await self._handle_register(params)
+            team_rt = self._registry().get(str(res.get("name", "") or ""))
+            if team_rt is None:
+                raise RuntimeError("register did not add the team: %s" % res)
+            return team_rt
+
+        restored = await persistence.restore_into(_register)
+        for name, info in restored.items():
+            spend_path = info.get("spend")
+            if spend_path is None or not spend_path.exists():
+                continue
+            try:
+                saved = (json.loads(spend_path.read_text()) or {}).get("dispatcher") or {}
+                ledger = self._spend_ledger()
+                for member, tokens in saved.items():
+                    key = (name, member)
+                    ledger[key] = max(int(tokens), ledger.get(key, 0))
+            except Exception as e:
+                logger.error(
+                    "teams persistence dispatcher-ledger restore failed team=%s err=%s",
+                    name,
+                    e,
+                )
+        if restored:
+            logger.info(
+                "teams persistence restored %d team(s): %s", len(restored), sorted(restored)
+            )
 
     def _registry(self) -> dict:
         rt = self._daemon._get_runtime() if hasattr(self._daemon, "_get_runtime") else None
@@ -473,6 +638,9 @@ class TeamsDispatcher(SubDispatcher):
         except Exception as e:
             return self._error(e)
         self._registry()[definition.name] = team_rt
+        # Issue #895: keep the raw register params so persistence can restore
+        # the team verbatim after a daemon restart.
+        self._definition_params()[definition.name] = raw
         # Issue #859: re-registering a team resets its per-member spend ledger —
         # the error text in _handle_run_member promises exactly this.
         self._reset_spend(definition.name)
@@ -1098,6 +1266,15 @@ class TeamsDispatcher(SubDispatcher):
             self._registry().pop(team_rt.definition.name, None)
             # Issue #859: disband drops the spend ledger with the team.
             self._reset_spend(team_rt.definition.name)
+            # Issue #895: a disbanded team must not come back on restart.
+            try:
+                self._persistence().remove(team_rt.definition.name)
+            except Exception as e:
+                logger.error(
+                    "teams persistence remove failed team=%s err=%s",
+                    team_rt.definition.name,
+                    e,
+                )
         except Exception as e:
             return self._error(e)
         logger.info("teams.disband team=%s", team_rt.definition.name)
@@ -1280,6 +1457,7 @@ class TeamsDispatcher(SubDispatcher):
                 self._lead_client(),
                 self._agent_fn(),
                 playbook_store=PlaybookStore() if playbook_enabled() else None,
+                on_round=lambda: self._flush_lead_checkpoint(team_rt.definition.name),
             )
             goal = str(params.get("goal", "") or "")
             if not goal:
@@ -1311,6 +1489,10 @@ class TeamsDispatcher(SubDispatcher):
                 finally:
                     entry["running"] = False
                     lead.running = False
+                    # Issue #895: final checkpoint when the lead leaves the
+                    # loop (completed, stopped, or failed) so the last task
+                    # transitions land on disk.
+                    self._flush_lead_checkpoint(team_rt.definition.name)
 
             entry = {"lead": lead, "lead_id": lead.lead_id, "running": True, "task": None}
             self._registry()[("lead", team_rt.definition.name)] = entry

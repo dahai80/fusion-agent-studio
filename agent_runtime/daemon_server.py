@@ -3719,7 +3719,8 @@ class DaemonServer:
             "api_reachable": mlx_reachable,
         }
 
-        mlx_reachable = await self._check_mlx_health()
+        # Single probe reused for both report sections; probing twice doubled the
+        # handler latency and pushed env.health_check past RPC deadlines.
         checks["mlx_api"] = {"ok": mlx_reachable}
 
         try:
@@ -4871,7 +4872,10 @@ class DaemonServer:
             # Audit P1-25: resolve base_url from env on every probe, not the MLX_BASE_URL constant frozen at import
             # (after reconnect/gateway switch the probe would hit the stale address and falsely report unhealthy).
             base_url = _resolve_mlx_base_url()
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            # trust_env=False: loopback probe must bypass proxy env (macOS system
+            # proxy otherwise adds connect latency/failures, same pattern as
+            # peer_notify/session_store).
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 resp = await client.get(f"{base_url}/models", headers=headers)
                 return resp.status_code == 200
         except Exception as e:

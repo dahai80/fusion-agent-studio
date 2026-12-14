@@ -165,11 +165,14 @@ class VerdictLog:
 
 
 class TeamLead:
-    def __init__(self, team_rt, client, agent_fn, playbook_store=None):
+    def __init__(self, team_rt, client, agent_fn, playbook_store=None, on_round=None):
         self.team_rt = team_rt
         self.client = client
         self.agent_fn = agent_fn
         self.playbook_store = playbook_store
+        # Issue #895: optional per-round checkpoint hook (used by the teams
+        # dispatcher to flush persistence between lead rounds).
+        self.on_round = on_round
         self.lead_id = "lead-" + uuid.uuid4().hex[:8]
         self.round = 0
         self.n_stalls = 0
@@ -636,6 +639,13 @@ class TeamLead:
         last_result = ""
         try:
             while self.round < max_rounds:
+                if self.on_round is not None:
+                    # Issue #895: checkpoint at each round boundary so a
+                    # crash mid-lead loses at most the current round.
+                    try:
+                        self.on_round()
+                    except Exception:
+                        pass
                 if self.stop_requested:
                     raise LeadStoppedError(f"lead stopped at round {self.round}")
                 active = [
