@@ -1,0 +1,272 @@
+import pytest
+
+from agent_runtime.editor import (
+    DeleteSlideOp,
+    EditorAgent,
+    InsertAfterOp,
+    ReorderSlidesOp,
+    ReplaceSlideOp,
+    SlideNode,
+)
+
+
+class _FakeLlm:
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls = []
+
+    async def generate_json(self, *, system_prompt, user_prompt, json_schema, temperature=0.2):
+        self.calls.append({"system": system_prompt, "user": user_prompt, "temp": temperature})
+        return self._responses.pop(0), 100
+
+
+def _agent(responses):
+    return EditorAgent(llm=_FakeLlm(responses), max_parallel_chapters=2)
+
+
+def _slide(sid, layout, **kw):
+    return SlideNode(slide_id=sid, layout=layout, **kw)
+
+
+def _ch(cid, slides):
+    return {"chapter_id": cid, "chapter_title": cid.title(), "slides": slides}
+
+
+def _plan_slide(sid, layout):
+    return {
+        "slide_id": sid,
+        "layout": layout,
+        "kicker": "k",
+        "working_title": "t",
+        "key_claim": "c",
+        "source_section_ids": ["sec_papers"],
+        "required_ref_ids": ["R1"],
+    }
+
+
+def test_enforce_skeleton_alternation_no_consecutive_layout():
+    skel = {
+        "chapters": [
+            _ch(
+                "c1",
+                [
+                    _plan_slide("s01_cover", "cover"),
+                    _plan_slide("s02_a", "comparison_matrix"),
+                    _plan_slide("s03_b", "comparison_matrix"),
+                    _plan_slide("s04_c", "comparison_matrix"),
+                ],
+            )
+        ]
+    }
+    EditorAgent._enforce_skeleton_alternation(skel)
+    layouts = [s["layout"] for s in skel["chapters"][0]["slides"]]
+    assert layouts[0] == "cover"
+    for i in range(1, len(layouts) - 1):
+        if layouts[i] == "section_divider":
+            continue
+        assert layouts[i] != layouts[i + 1]
+
+
+def test_enforce_skeleton_alternation_skips_cover_divider():
+    skel = {
+        "chapters": [
+            _ch("c1", [_plan_slide("s01_cover", "cover")]),
+            _ch("c2", [_plan_slide("s02_div", "section_divider")]),
+            _ch(
+                "c3",
+                [
+                    _plan_slide("s03_a", "card_grid"),
+                    _plan_slide("s04_b", "card_grid"),
+                ],
+            ),
+        ]
+    }
+    EditorAgent._enforce_skeleton_alternation(skel)
+    assert skel["chapters"][0]["slides"][0]["layout"] == "cover"
+    assert skel["chapters"][1]["slides"][0]["layout"] == "section_divider"
+    last_two = [s["layout"] for s in skel["chapters"][2]["slides"]]
+    assert last_two[0] != last_two[1]
+
+
+def test_extract_neighbor_layouts():
+    slides = [
+        {"slide_id": "a_x", "layout": "cover"},
+        {"slide_id": "b_x", "layout": "card_grid"},
+        {"slide_id": "c_x", "layout": "timeline"},
+        {"slide_id": "d_x", "layout": "kpi_grid"},
+    ]
+    info = EditorAgent._extract_neighbor_layouts(slides, {"b_x", "d_x"})
+    assert info["b_x"]["prev_layout"] == "cover"
+    assert info["b_x"]["next_layout"] == "timeline"
+    assert info["d_x"]["next_layout"] is None
+
+
+def test_filter_blast_radius_drops_rogue_ops():
+    dirty = {"b_x"}
+    ops = [
+        ReplaceSlideOp(op="replace_slide", slide_id="b_x", slide=_slide("b_x", "card_grid")),
+        ReplaceSlideOp(op="replace_slide", slide_id="z_x", slide=_slide("z_x", "card_grid")),
+        InsertAfterOp(op="insert_after", target_slide_id="b_x", slide=_slide("b_x_p2", "timeline")),
+        DeleteSlideOp(op="delete_slide", slide_id="z_x"),
+        ReorderSlidesOp(op="reorder_slides", slide_ids=["a", "b"]),
+    ]
+    safe = EditorAgent._filter_blast_radius(ops, dirty)
+    assert len(safe) == 2
+    assert safe[0].slide_id == "b_x"
+    assert safe[1].target_slide_id == "b_x"
+
+
+def test_slice_dossier_for_chapter_filters():
+    dossier = {
+        "sections": [
+            {"section_id": "sec_papers", "facet": "papers", "content": "a" * 150},
+            {"section_id": "sec_bench", "facet": "benchmarks", "content": "b" * 150},
+            {"section_id": "sec_risks", "facet": "risks", "content": "c" * 150},
+        ],
+        "citations": [
+            {"ref_id": "R1", "label": "L1"},
+            {"ref_id": "R2", "label": "L2"},
+        ],
+    }
+    chapter = {
+        "chapter_id": "c1",
+        "chapter_title": "t",
+        "slides": [
+            _plan_slide("s01", "card_grid"),
+        ],
+    }
+    chapter["slides"][0]["source_section_ids"] = ["sec_bench"]
+    chapter["slides"][0]["required_ref_ids"] = ["R2"]
+    sliced = EditorAgent._slice_dossier_for_chapter(dossier, chapter)
+    assert len(sliced["sections"]) == 1
+    assert sliced["sections"][0]["section_id"] == "sec_bench"
+    assert len(sliced["citations"]) == 1
+    assert sliced["citations"][0]["ref_id"] == "R2"
+
+
+@pytest.mark.asyncio
+async def test_plan_ast_chunked_happy_path():
+    skeleton = {
+        "meta": {"title": "T", "subtitle": "S", "language": "zh-CN"},
+        "theme": {"theme_id": "exec_light", "aspect_ratio": "16:9"},
+        "chapters": [
+            _ch("c1", [_plan_slide("s01_a", "card_grid")]),
+            _ch("c2", [_plan_slide("s02_b", "timeline")]),
+        ],
+    }
+    ch1_resp = {
+        "slides": [
+            {
+                "slide_id": "s01_a",
+                "layout": "card_grid",
+                "kicker": "k",
+                "title": "t",
+                "body": {"kind": "card_grid"},
+                "citations": [],
+            }
+        ]
+    }
+    ch2_resp = {
+        "slides": [
+            {
+                "slide_id": "s02_b",
+                "layout": "timeline",
+                "kicker": "k",
+                "title": "t",
+                "body": {"kind": "timeline"},
+                "citations": [],
+            }
+        ]
+    }
+    agent = _agent([skeleton, ch1_resp, ch2_resp])
+    dossier = {"sections": [], "citations": []}
+    deck, tokens = await agent.plan_ast_chunked("j1", "topic", {"layout_budgets": {}}, dossier)
+    assert deck["schema_version"] == "1.0"
+    assert len(deck["slides"]) == 2
+    assert tokens == 300
+
+
+@pytest.mark.asyncio
+async def test_generate_slide_patches_filters_rogue():
+    current_ast = {
+        "meta": {"language": "zh-CN"},
+        "slides": [
+            {"slide_id": "a_x", "layout": "cover"},
+            {"slide_id": "b_x", "layout": "card_grid", "body": {"kind": "card_grid"}},
+            {"slide_id": "c_x", "layout": "timeline"},
+        ],
+    }
+    patch_resp = {
+        "operations": [
+            {
+                "op": "replace_slide",
+                "slide_id": "b_x",
+                "slide": {
+                    "slide_id": "b_x",
+                    "layout": "card_grid",
+                    "body": {"kind": "card_grid"},
+                    "citations": [],
+                },
+            },
+            {
+                "op": "replace_slide",
+                "slide_id": "c_x",
+                "slide": {
+                    "slide_id": "c_x",
+                    "layout": "timeline",
+                    "body": {"kind": "timeline"},
+                    "citations": [],
+                },
+            },
+        ]
+    }
+    agent = _agent([patch_resp])
+    ops, tokens = await agent.generate_slide_patches(
+        job_id="j2",
+        schema={"layout_budgets": {}},
+        current_ast=current_ast,
+        dirty_slide_ids=["b_x"],
+        diagnostics=[{"slide_id": "b_x", "code": "E_FONT_BELOW_FLOOR"}],
+        visual_defects={"b_x": ["text_truncated"]},
+        l1_instructions={},
+        verified_citations=[],
+    )
+    assert len(ops) == 1
+    assert ops[0]["slide_id"] == "b_x"
+    assert tokens == 100
+
+
+def test_patch_ops_adapter_validates_all_four():
+    from agent_runtime.editor import PATCH_OPS_ADAPTER
+
+    ops_raw = [
+        {
+            "op": "replace_slide",
+            "slide_id": "b_x",
+            "slide": {"slide_id": "b_x", "layout": "card_grid", "body": {"kind": "card_grid"}, "citations": []},
+        },
+        {
+            "op": "insert_after",
+            "target_slide_id": "b_x",
+            "slide": {"slide_id": "b_x_p2", "layout": "timeline", "body": {"kind": "timeline"}, "citations": []},
+        },
+        {"op": "delete_slide", "slide_id": "x_x"},
+        {"op": "reorder_slides", "slide_ids": ["a", "b"]},
+    ]
+    ops = PATCH_OPS_ADAPTER.validate_python(ops_raw)
+    assert len(ops) == 4
+    assert ops[0].op == "replace_slide"
+    assert ops[1].op == "insert_after"
+    assert ops[2].op == "delete_slide"
+    assert ops[3].op == "reorder_slides"
+
+
+def test_skeleton_user_prompt_includes_compact_dossier():
+    dossier = {
+        "sections": [{"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x" * 500}],
+        "citations": [{"ref_id": "R1", "label": "L1"}],
+    }
+    text = EditorAgent._build_skeleton_user_prompt("topic", {}, dossier)
+    assert "sec_papers" in text
+    assert "R1" in text
+    assert len(text) < 5000
