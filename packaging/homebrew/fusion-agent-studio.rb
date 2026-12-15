@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.22 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.23 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/a1/3a/8ac78f2ce91b151b9fd4f0c1340ba5e5b057cac10d877fe53407ebee7d53/fusion_agent_studio-0.19.22.tar.gz"
-  sha256 "0521ea451b68543682f8006be880e14fd0b34e5481773111e0aae5837a1ecd68"
+  url "https://files.pythonhosted.org/packages/a3/05/2371fdd397cbdde9994c9a77148d97874802f3ee8254d694156a4af73155/fusion_agent_studio-0.19.23.tar.gz"
+  sha256 "f4ea374d5aa4a87b418af3814d62c743449d246715ff0642810f8e86a57e1c8a"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -65,8 +65,8 @@ class FusionAgentStudio < Formula
     sha256 "0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d"
   end
   resource "fusion-core" do
-    url "https://files.pythonhosted.org/packages/50/80/039121cc57ea58801ebb026d634b76651b480c31f49a7bb1e1eb5f869ffc/fusion_core-0.17.0-py3-none-any.whl"
-    sha256 "4c9b7a1e1e408ae5aa0cecc5c20912de42b65b82d3779a26de0c7ac41fdc5de4"
+    url "https://files.pythonhosted.org/packages/b5/a8/19ed20b9f4b5eb11650db4d9808b1ade38ded3cdd08ee7609cd2191e250d/fusion_core-0.18.0-py3-none-any.whl"
+    sha256 "91b495a65cabd4efa6dfa0023338ffd61789a986580fbaf8912a9fc94e7f691a"
   end
   resource "fusion-harness" do
     url "https://files.pythonhosted.org/packages/d3/9d/d6afe9774c09492189875a51a89c1db08818a5ecaf369f1669a6c69ebaff/fusion_harness-0.41.0-py3-none-any.whl"
@@ -139,8 +139,8 @@ class FusionAgentStudio < Formula
         sha256 "a9bcf23628860d5a90cacdc188ee3b7d0547a38eb985214f03e7002a6ca0e558"
       end
       resource "pyyaml" do
-        url "https://files.pythonhosted.org/packages/c7/30/efaabf2d135d11f32cbd4752f3b7df0d592894ee3ca252bbba013a7d5891/pyyaml-6.0.4-cp312-cp312-macosx_11_0_arm64.whl"
-        sha256 "4d30c2f186612bd2f9f07c08a4c96721af59cfc8da3ec7cb27dfa2834e8bb019"
+        url "https://files.pythonhosted.org/packages/b1/7a/7f92e1d4288a0b20e2657a2438b3d1df8a07bc3c65dc16eed469a0e7bf7e/pyyaml-6.0.5-cp312-cp312-macosx_11_0_arm64.whl"
+        sha256 "33484b3c959ab405a3b120f664b0d8eb6aeae302b4e3fe3eab0e558d9eac7b5c"
       end
     end
     on_intel do
@@ -153,8 +153,8 @@ class FusionAgentStudio < Formula
         sha256 "24d23de96195ff9637e5940a7fbde3bea6a355b26fb5f491737dd803aa5d5a93"
       end
       resource "pyyaml" do
-        url "https://files.pythonhosted.org/packages/86/df/5aec8a8c65e4c11fab31b55d53029d8013e5ccfcf409c20f8175e3e267c7/pyyaml-6.0.4-cp312-cp312-macosx_10_15_x86_64.whl"
-        sha256 "1088ad740f50c13178dad16fbc2fa1f634c791d42c7009fdb390e38e5b90b788"
+        url "https://files.pythonhosted.org/packages/ce/95/99ed2e118f4082357a8d1fba4f305a03f39311a7983241a318aa6043f7dc/pyyaml-6.0.5-cp312-cp312-macosx_10_15_x86_64.whl"
+        sha256 "0fffddba0026fe4ef2b98b7a6f0066e70b83dff1cf0fb51749d779c139cf6872"
       end
     end
   end
