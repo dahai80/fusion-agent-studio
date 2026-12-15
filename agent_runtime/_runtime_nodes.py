@@ -25,6 +25,7 @@ from ._runtime_helpers import (
     logger,
 )
 from .context import AgentContext, AgentEvent, AgentEventType
+from .context_pruner import ContextPruner, PruneRule
 from .graph import AgentGraph, NodeConfig
 
 # Cap for hook-injected context lines (additional_context / system_message).
@@ -323,6 +324,19 @@ class _NodeExecutorsMixin:
                 messages[0]["content"] += artifact_system_suffix
             else:
                 messages.insert(0, {"role": "system", "content": artifact_system_suffix.strip()})
+
+        # Issue #900: deterministic context pruning on the history slice
+        # (opt-in via FUSION_CONTEXT_PRUNE=1; per-node rule subset via
+        # tool_params.prune_rules). The fresh system/user prompt is never
+        # touched — only ctx.messages history.
+        if os.environ.get("FUSION_CONTEXT_PRUNE", "0") == "1" and ctx.messages:
+            prune_rule_names = node.tool_params.get("prune_rules")
+            if prune_rule_names is not None:
+                prune_rules = [PruneRule(str(n)) for n in prune_rule_names]
+            else:
+                prune_rules = None
+            pruner = ContextPruner(rules=prune_rules)
+            ctx.messages = pruner.prune(ctx.messages)
 
         messages.extend(ctx.messages)
 
