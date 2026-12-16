@@ -902,6 +902,16 @@ class DaemonServer:
         self._reconcile_team_launch_phases()
         await self._reconcile_expired_leases()
         self._reconcile_task_states()
+        self._reconcile_correction_episodes()
+
+    def _reconcile_correction_episodes(self) -> int:
+        try:
+            reconciled = self.store.reconcile_correction_episodes()
+            logger.info("startup correction reconciliation complete count=%d", reconciled)
+            return reconciled
+        except Exception:
+            logger.exception("startup correction reconciliation failed")
+            return 0
 
     def _reconcile_team_launch_phases(self) -> None:
         # M1-3: startup reconcile. Scan team_launch_phases WHERE phase='active'

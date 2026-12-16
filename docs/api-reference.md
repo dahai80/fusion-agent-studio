@@ -65,6 +65,12 @@ English (constraints): pagination `limit` parameters are capped; the execute eve
 
 English: `agent_runtime/daemon_server.py` serves JSON-RPC 2.0 on `/tmp/fusion-studio.sock` (or a private dir via `FUSION_SOCKET_DIR`, mode 0700; full path via `FUSION_STUDIO_SOCKET`). Methods are named `module.action` (e.g. `task.submit`, `agent.create`) and dispatch to 16 SubDispatcher modules (agent/artifact/chat/deploy/infra/knowledge/marketplace/mcp/memory/planner/plugin/safety/team/trainer/workflow). The socket is 0600 with peer-UID checks; `FUSION_AUTH_ENFORCE` enables auth. This is the primary API of the fusion-studio GUI.
 
+### Verification and correction
+
+`verify.verify` makes one advisory LLM judgment; caller retry counts are ignored. `verify.correct` runs a bounded correction episode from deterministic gate evidence or explicit calibrated advisory provenance. Its `graph` produces candidates through `AgentRuntime`; `gates` map gate IDs to registered tools admitted through `ToolFunnel`. Required parameters include `original_candidate`, exact-candidate `original_evidence`, `graph`, and `gates`; optional budgets are `max_attempts`, `max_tokens`, `max_turns`, and `max_seconds`. `original_usage`, `versions`, `trigger`, and `advisory_judge` preserve accounting, provenance, and optional review.
+
+`verify.episode` returns the durable original failure, attempts, evidence deltas, versions, separate first-pass/cumulative usage, and terminal stop reason. `verify.revoke` revokes an active lease without rewriting a terminal outcome. Every correction response has `first_pass_eligible=false` and `deployment_authorized=false`. See [Evidence-driven correction](guides/17-evidence-correction.md) for the candidate/evidence contract.
+
 ## 3. WebSocket 事件（:11433）/ WebSocket events (:11433)
 
 中文：默认关闭；`FUSION_ENABLE_WS=1` 时启动，端口可用 `FUSION_WS_PORT` 覆盖（默认 11433），令牌 `FUSION_WS_TOKEN`。注意 11433 与 fusion-memory fm-server、fusion-cowork sync 的默认端口相邻，start.sh 会在冲突时告警。
