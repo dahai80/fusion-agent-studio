@@ -3343,6 +3343,18 @@ from agent_runtime.api_cluster_ops import register_cluster_ops
 
 register_cluster_ops(app, _require_auth_if_configured)
 
+# ── #921: role HTTP service (researcher/editor/patch/visual-qa) ──
+# Mandatory-auth 202 run endpoints over pre-claimed TaskStore records.
+# Registered BEFORE the static mounts so the API routes win.
+from agent_runtime.role_http import register_role_http
+
+register_role_http(
+    app,
+    lambda: _daemon,
+    _require_auth,
+    lambda: getattr(_daemon, "_gateway", None) if _daemon is not None else None,
+)
+
 _CONSOLE_DIR = Path(__file__).resolve().parent.parent / "web" / "console"
 if _CONSOLE_DIR.is_dir():
     from fastapi.staticfiles import StaticFiles
