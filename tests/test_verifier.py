@@ -105,7 +105,7 @@ class TestVerificationEngine:
         assert result.score == 0.95
 
     @pytest.mark.asyncio
-    async def test_verify_failed_then_passed(self):
+    async def test_unchanged_candidate_does_not_retry_until_judge_passes(self):
         fail_resp = MagicMock()
         fail_resp.content = '{"passed": false, "score": 0.3, "issues": ["missing key point"], "suggestion": "add intro"}'
         pass_resp = MagicMock()
@@ -114,18 +114,24 @@ class TestVerificationEngine:
         gw.chat = AsyncMock(side_effect=[fail_resp, pass_resp])
         engine = VerificationEngine(gateway=gw, max_attempts=3)
         result = await engine.verify(task="summarize", output="bad summary", criteria="complete")
-        assert result.passed is True
-        assert result.attempt == 2
+        assert result.passed is False
+        assert result.judgment == "advisory_fail"
+        assert result.attempt == 1
+        assert gw.chat.await_count == 1
+        assert "previous issues" not in gw.chat.await_args.kwargs["messages"][0]["content"].lower()
 
     @pytest.mark.asyncio
-    async def test_verify_all_attempts_fail(self):
+    async def test_verify_failure_is_one_advisory_judgment(self):
         gw = self._make_gateway(
             '{"passed": false, "score": 0.2, "issues": ["incomplete"], "suggestion": "rewrite"}'
         )
         engine = VerificationEngine(gateway=gw, max_attempts=2)
         result = await engine.verify(task="test", output="bad", criteria="good")
         assert result.passed is False
-        assert result.attempt == 2
+        assert result.attempt == 1
+        assert result.judgment == "advisory_fail"
+        assert result.deployment_authorized is False
+        assert gw.chat.await_count == 1
 
     @pytest.mark.asyncio
     async def test_verify_no_gateway(self):

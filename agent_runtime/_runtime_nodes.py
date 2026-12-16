@@ -3342,16 +3342,25 @@ class _NodeExecutorsMixin:
 
         criteria = node.tool_params.get("criteria", "")
         context_text = node.tool_params.get("context", "")
-        max_attempts = node.tool_params.get("max_attempts", 3)
 
-        engine = VerificationEngine(gateway=self.llm_gateway, max_attempts=max_attempts)
+        engine = VerificationEngine(gateway=self.llm_gateway, max_attempts=1)
         result = await engine.verify(
             task=task,
             output=output,
             criteria=criteria,
             context=context_text,
-            max_attempts=max_attempts,
+            max_attempts=1,
         )
+
+        metadata = result.to_dict()
+        correction_config = node.tool_params.get("correction")
+        if correction_config:
+            metadata["correction"] = await self._run_verify_correction(
+                task=task,
+                output=output,
+                config=correction_config,
+                parent_context=ctx,
+            )
 
         ctx.variables.set("verify_passed", result.passed)
         ctx.variables.set("verify_score", result.score)
@@ -3359,10 +3368,10 @@ class _NodeExecutorsMixin:
 
         yield AgentEvent(
             type=AgentEventType.VERIFY,
-            content=f"Verification {'passed' if result.passed else 'failed'} (score={result.score:.2f}, attempt={result.attempt}/{result.max_attempts})",
+            content=f"Verification {'passed' if result.passed else 'failed'} (score={result.score:.2f}, attempt={result.attempt}/1)",
             name="verifier",
             node_id=node.label,
-            metadata=result.to_dict(),
+            metadata=metadata,
         )
 
         if not result.passed and result.issues:
@@ -3378,6 +3387,58 @@ class _NodeExecutorsMixin:
                 node_id=node.label,
                 metadata={"suggestion": result.suggestion, "verify_failed": True},
             )
+
+    async def _run_verify_correction(
+        self,
+        *,
+        task: str,
+        output: str,
+        config: Any,
+        parent_context: AgentContext,
+    ) -> dict[str, Any]:
+        from .correction_adapters import GraphCandidateAdapter, ToolGateAdapter
+        from .evidence_correction import EvidenceCorrectionEngine, GateEvidence
+        from .graph import AgentGraph
+
+        try:
+            if not isinstance(config, dict) or config.get("enabled") is not True:
+                raise ValueError("explicit enabled correction configuration required")
+            graph_data = config.get("graph")
+            if not isinstance(graph_data, dict):
+                raise ValueError("deterministic correction graph required")
+            raw_evidence = config.get("original_evidence")
+            if not isinstance(raw_evidence, list) or not raw_evidence:
+                raise ValueError("deterministic original evidence required")
+            original_evidence = [GateEvidence(**item) for item in raw_evidence]
+            gates = config.get("gates")
+            if not isinstance(gates, dict) or not gates:
+                raise ValueError("deterministic correction gates required")
+            result = await EvidenceCorrectionEngine(store=self.store).run(
+                task=task,
+                original_candidate=output,
+                original_evidence=original_evidence,
+                candidate_adapter=GraphCandidateAdapter(self, AgentGraph.from_dict(graph_data)),
+                gate_adapter=ToolGateAdapter(self, gates, context=parent_context),
+                judge=None,
+                required_gates=list(config.get("required_gates") or gates.keys()),
+                decisive_gates=list(config.get("decisive_gates") or []),
+                max_attempts=int(config.get("max_attempts", 2)),
+                max_tokens=int(config.get("max_tokens", 8000)),
+                max_turns=int(config.get("max_turns", 8)),
+                max_seconds=float(config.get("max_seconds", 120.0)),
+                versions=dict(config.get("versions") or {}),
+                trigger=dict(config["trigger"]) if config.get("trigger") is not None else None,
+                original_usage=dict(config.get("original_usage") or {}),
+            )
+            return result.to_dict()
+        except (KeyError, TypeError, ValueError, RuntimeError) as exc:
+            logger.warning("verify correction rejected node configuration: %s", exc)
+            return {
+                "status": "error",
+                "message": str(exc),
+                "first_pass_eligible": False,
+                "deployment_authorized": False,
+            }
 
     async def _execute_acp_node(
         self,
