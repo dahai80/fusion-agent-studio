@@ -205,6 +205,10 @@ def _parse_arxiv_feed(root: ET.Element) -> list[RawSearchHit]:
         title = _clean_text(entry.findtext(f"{{{ATOM_NS}}}title"))
         summary = _clean_text(entry.findtext(f"{{{ATOM_NS}}}summary"))
         url = _clean_text(entry.findtext(f"{{{ATOM_NS}}}id"))
+        # The feed serves http:// ids for many entries; normalize to the
+        # canonical https scheme instead of dropping the hit.
+        if url.startswith("http://arxiv.org/"):
+            url = "https://arxiv.org/" + url[len("http://arxiv.org/"):]
         if not title or not summary or not url.startswith("https://arxiv.org/"):
             continue
         published = _clean_text(entry.findtext(f"{{{ATOM_NS}}}published"))
