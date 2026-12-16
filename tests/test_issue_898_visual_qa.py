@@ -1,5 +1,6 @@
 
 import pytest
+from fusion_contracts import VlmSlideAssessment as CanonicalVlmSlideAssessment
 
 from agent_runtime.visual_qa import (
     VisualQAAgent,
@@ -7,6 +8,10 @@ from agent_runtime.visual_qa import (
     _enforce_score_defect_consistency,
     _snap_half_step,
 )
+
+
+def test_visual_qa_wire_model_is_canonical():
+    assert VlmSlideAssessment is CanonicalVlmSlideAssessment
 
 
 def _raw(slide_id="s01_x", **overrides):

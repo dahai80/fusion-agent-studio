@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Any, Protocol
 
-from pydantic import BaseModel
+from fusion_contracts import LockedSource, RawSearchHit
 
 logger = logging.getLogger(__name__)
 
@@ -141,23 +141,6 @@ RESEARCH_DOSSIER_SCHEMA: dict[str, Any] = {
         },
     },
 }
-
-
-class RawSearchHit(BaseModel):
-    title: str
-    authors: str = ""
-    year: int | None = None
-    venue: str = ""
-    url: str
-    snippet: str
-    arxiv_id: str | None = None
-
-
-class LockedSource(BaseModel):
-    ref_id: str
-    label: str
-    url: str
-    snippet: str
 
 
 class SearchToolPort(Protocol):

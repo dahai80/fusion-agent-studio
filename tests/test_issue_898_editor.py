@@ -1,13 +1,53 @@
 import pytest
+from fusion_contracts import (
+    DeckAST as CanonicalDeckAST,
+)
+from fusion_contracts import (
+    DeleteSlideOp as CanonicalDeleteSlideOp,
+)
+from fusion_contracts import (
+    InsertAfterOp as CanonicalInsertAfterOp,
+)
+from fusion_contracts import (
+    PatchOperation as CanonicalPatchOperation,
+)
+from fusion_contracts import (
+    PatchOperationList as CanonicalPatchOperationList,
+)
+from fusion_contracts import (
+    ReorderSlidesOp as CanonicalReorderSlidesOp,
+)
+from fusion_contracts import (
+    ReplaceSlideOp as CanonicalReplaceSlideOp,
+)
+from fusion_contracts import (
+    SlideNode as CanonicalSlideNode,
+)
 
 from agent_runtime.editor import (
+    DeckAST,
     DeleteSlideOp,
     EditorAgent,
     InsertAfterOp,
+    PatchOperation,
     ReorderSlidesOp,
     ReplaceSlideOp,
     SlideNode,
 )
+
+
+def test_editor_wire_models_are_canonical():
+    from agent_runtime.editor import PATCH_OP_ADAPTER, PATCH_OPS_ADAPTER
+
+    assert SlideNode is CanonicalSlideNode
+    assert DeckAST is CanonicalDeckAST
+    assert DeleteSlideOp is CanonicalDeleteSlideOp
+    assert InsertAfterOp is CanonicalInsertAfterOp
+    assert ReorderSlidesOp is CanonicalReorderSlidesOp
+    assert ReplaceSlideOp is CanonicalReplaceSlideOp
+    assert PatchOperation is CanonicalPatchOperation
+    assert PATCH_OP_ADAPTER.core_schema["cls"] is CanonicalPatchOperation
+    assert PATCH_OPS_ADAPTER.core_schema["cls"] is CanonicalPatchOperationList
 
 
 class _FakeLlm:
@@ -253,7 +293,7 @@ def test_patch_ops_adapter_validates_all_four():
         {"op": "delete_slide", "slide_id": "x_x"},
         {"op": "reorder_slides", "slide_ids": ["a", "b"]},
     ]
-    ops = PATCH_OPS_ADAPTER.validate_python(ops_raw)
+    ops = PATCH_OPS_ADAPTER.validate_python(ops_raw).root
     assert len(ops) == 4
     assert ops[0].op == "replace_slide"
     assert ops[1].op == "insert_after"
