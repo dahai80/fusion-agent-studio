@@ -136,6 +136,28 @@ async def test_arxiv_search_bounds_query_and_parses_canonical_hits():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<think>reasoning here</think>{\"ok\": true}",
+        "<think>reasoning</think>```json\n{\"ok\": true}\n```",
+        "{\"ok\": true}",
+    ],
+)
+async def test_gateway_parses_json_inside_thinking_blocks(content):
+    client = GatewayStructuredClient(RecordingGateway(content=content))
+
+    result, total = await client.generate_json(
+        system_prompt="system",
+        user_prompt="user",
+        json_schema={"type": "object"},
+    )
+
+    assert result == {"ok": True}
+    assert total > 0
+
+
+@pytest.mark.asyncio
 async def test_arxiv_http_entry_ids_normalized_to_canonical_https():
     # arXiv's Atom feed serves <id>http://arxiv.org/abs/...</id> for many
     # entries; the parser must normalize the scheme, not drop the hit.
