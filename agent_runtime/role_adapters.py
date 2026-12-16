@@ -142,7 +142,7 @@ def _parse_object_json(content: Any) -> dict[str, Any]:
     try:
         value = json.loads(text)
     except (json.JSONDecodeError, TypeError) as exc:
-        logger.warning("Role model returned malformed JSON: %s", exc)
+        logger.warning("Role model returned malformed JSON: %s content=%r", exc, text[:400])
         raise RoleValidationError("MODEL_OUTPUT_INVALID", "Model output is not valid JSON") from exc
     if not isinstance(value, dict):
         raise RoleValidationError("MODEL_OUTPUT_INVALID", "Model output must be a JSON object")
