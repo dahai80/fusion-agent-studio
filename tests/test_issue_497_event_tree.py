@@ -263,27 +263,32 @@ class TestDaemonForkFlow:
         tree = daemon._get_event_tree()
         events = tree.list_events(run1["execution_id"])
         assert [e["type"] for e in events] == ["start", "end"]
-        # messages snapshot at END carries the conversation
+        # messages snapshot at END carries project instructions then conversation
         end_event_id = events[-1]["event_id"]
         msgs = tree.messages_at(run1["execution_id"], end_event_id)
-        assert msgs == [{"role": "user", "content": "first question"}]
+        project_messages = [m for m in msgs if m["content"].startswith("[Project context]:")]
+        assert len(project_messages) == 1
+        assert msgs[-1] == {"role": "user", "content": "first question"}
+        assert msgs.index(project_messages[0]) < len(msgs) - 1
 
         # fork at END event
         fork = await daemon._handle_run_fork(
             {"run_id": run1["execution_id"], "at_event_id": end_event_id, "title": "retry"}
         )
         assert fork["events_copied"] == 2
-        assert fork["messages"] == [{"role": "user", "content": "first question"}]
+        assert fork["messages"] == msgs
 
         # fork_from continuation — seeded history, new user message appended
         run2 = await self._execute(
             daemon, "fork-flow", "second question", extra={"fork_from": {"run_id": fork["run_id"]}}
         )
         cont_msgs = tree.messages_at(run2["execution_id"])
-        assert cont_msgs == [
+        user_msgs = [m for m in cont_msgs if m["role"] == "user"]
+        assert user_msgs == [
             {"role": "user", "content": "first question"},
             {"role": "user", "content": "second question"},
         ]
+        assert [m for m in cont_msgs if m["content"].startswith("[Project context]:")]
         # lineage recorded on the continuation run
         meta = tree.get_run_meta(run2["execution_id"])
         assert meta["parent_run_id"] == fork["run_id"]

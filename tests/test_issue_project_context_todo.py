@@ -155,8 +155,11 @@ class TestProjectContext:
         assert ctx_msgs, "project context never reached the first LLM call"
         assert "Build with: bun run build" in ctx_msgs[0]["content"]
         assert ctx_msgs[0]["role"] == "system"
-        # Deterministic position: right after the user message.
-        assert first_call.index(ctx_msgs[0]) == 1
+        # Stable project instructions precede the triggering user message and
+        # volatile memory, preserving the prefix-cache head.
+        assert first_call.index(ctx_msgs[0]) == 0
+        assert [m["role"] for m in first_call[:2]] == ["system", "user"]
+        assert first_call[1]["content"] == "do the thing"
 
     @pytest.mark.asyncio
     async def test_env_disable_removes_injection(self, monkeypatch):

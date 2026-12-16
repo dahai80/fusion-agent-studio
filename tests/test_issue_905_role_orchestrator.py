@@ -11,7 +11,10 @@ class _FakeExecutor:
         self._payloads = dict(payloads)
         self.calls = []
 
-    async def execute(self, *, role, order_id, upstream, attempt_index, candidate_revision):
+    async def execute(
+        self, *, role, order_id, upstream, attempt_index, candidate_revision,
+        execution_id, attempt_id,
+    ):
         self.calls.append(
             {
                 "role": role,
@@ -65,10 +68,14 @@ def _payloads():
 async def test_full_pipeline_seals_all_roles():
     orch = RoleOrchestrator()
     ex = _FakeExecutor(_payloads())
-    for role in ("product", "architect", "dev", "qa"):
+    for role in ("product", "architect", "dev"):
         await orch.run_role(
             executor=ex, role=role, order_id="o1", operation_key="k", execution_id="e1"
         )
+    await orch.run_role(
+        executor=ex, role="qa", order_id="o1", operation_key="k", execution_id="e1",
+        gate_ids=["g1"],
+    )
     await orch.run_role(
         executor=ex, role="deploy", order_id="o1", operation_key="k", execution_id="e1",
         gate_ids=["g1"],
@@ -105,15 +112,20 @@ async def test_missing_upstream_rejected():
 async def test_deploy_requires_gate_evidence():
     orch = RoleOrchestrator()
     ex = _FakeExecutor(_payloads())
-    for role in ("product", "architect", "dev", "qa"):
+    for role in ("product", "architect", "dev"):
         await orch.run_role(
             executor=ex, role=role, order_id="o1", operation_key="k", execution_id="e1"
         )
+    await orch.run_role(
+        executor=ex, role="qa", order_id="o1", operation_key="k", execution_id="e1",
+        gate_ids=["g1"],
+    )
     with pytest.raises(HandoffValidationError) as exc:
         await orch.run_role(
-            executor=ex, role="deploy", order_id="o1", operation_key="k", execution_id="e1"
+            executor=ex, role="deploy", order_id="o1", operation_key="k", execution_id="e1",
+            gate_ids=["g_other"],
         )
-    assert "gate evidence" in str(exc.value)
+    assert "gate evidence mismatch" in str(exc.value)
 
 
 @pytest.mark.asyncio
@@ -187,8 +199,8 @@ async def test_snapshot_includes_envelope():
         executor=ex, role="product", order_id="o1", operation_key="k", execution_id="e1"
     )
     snap = orch.snapshot()
-    assert snap["schema_version"] == "handoff.v1"
-    assert snap["contract_version"] == "five-role.v1"
+    assert snap["schema_version"] == "handoff.v2"
+    assert snap["contract_version"] == "five-role.v2"
     assert "product" in snap["sealed"]
     assert "candidate_hash" in snap["sealed"]["product"]
 
@@ -228,10 +240,14 @@ async def test_persist_restore_round_trip(tmp_path):
     store = AgentStore(str(tmp_path / "store.db"))
     orch = RoleOrchestrator()
     ex = _FakeExecutor(_payloads())
-    for role in ("product", "architect", "dev", "qa"):
+    for role in ("product", "architect", "dev"):
         await orch.run_role(
             executor=ex, role=role, order_id="o1", operation_key="k", execution_id="e1"
         )
+    await orch.run_role(
+        executor=ex, role="qa", order_id="o1", operation_key="k", execution_id="e1",
+        gate_ids=["g1"],
+    )
     await orch.run_role(
         executor=ex, role="deploy", order_id="o1", operation_key="k", execution_id="e1",
         gate_ids=["g1"],
@@ -258,7 +274,7 @@ async def test_restore_no_snapshot_yields_empty():
 
 
 @pytest.mark.asyncio
-async def test_restore_schema_mismatch_returns_empty():
+async def test_restore_schema_mismatch_rejected():
     from agent_runtime.persistence import AgentStore
 
     store = AgentStore(":memory:")
@@ -268,8 +284,8 @@ async def test_restore_schema_mismatch_returns_empty():
         node_id="role_orchestrator",
         state={"schema_version": "old.v0", "sealed": {}},
     )
-    restored = RoleOrchestrator.restore(store, session_id="sess2")
-    assert restored.get_sealed("product") is None
+    with pytest.raises(HandoffValidationError):
+        RoleOrchestrator.restore(store, session_id="sess2")
 
 
 @pytest.mark.asyncio
