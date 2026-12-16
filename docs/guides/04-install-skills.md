@@ -242,6 +242,65 @@ allowed-tools:       # 声明的工具在 role="skill:<name>" 执行下自动放
 
 搜索目录：`~/.fusion-agent-studio/skills/`、项目内 `.fusion-agent-studio/skills/` 或 `.claude/skills/`、以及 `~/.fusion-agent-studio/plugins/<skill>/SKILL.md`（与原生插件同目录）。
 
+## Persistent agents and global skills (#912)
+
+`agents.*` stores portable agent definitions independently of executable agent graphs. Re-registration updates the definition without deleting learned memories or distilled skills. Unregister deletes the agent directory.
+
+| RPC | Params | Result |
+| --- | --- | --- |
+| `agents.list` | `{}` | Registered definitions: `id`, `name`, `persona`, `model`, `budget`, and `skills` references |
+| `agents.get` | `{id}` | Full definition plus `agent_md` and directory `path` |
+| `agents.register` | `{definition}` | Create or update an agent |
+| `agents.unregister` | `{id}` | Remove the agent and its private memories/skills |
+| `agents.memory.append` | `{id, lesson}` | Create one memory Markdown file and append its `MEMORY.md` link |
+| `agents.memory.list` | `{id, query, top_k}` | Select relevant memories using memdir scanning and the existing exponential decay score |
+| `agents.skills.list` | `{id}` | List this agent's distilled `SKILL.md` files |
+| `agents.skills.register` | `{id, skill_md}` | Save a private skill and publish its metadata to the global index |
+
+```python
+await rpc("agents.register", {
+    "definition": {
+        "id": "incident-helper",
+        "name": "Incident Helper",
+        "persona": "Investigate incidents carefully.",
+        "model": "qwen2.5-7b-instruct",
+        "budget": {"max_tokens": 50000},
+        "skills": ["incident-review"],
+    }
+})
+await rpc("agents.memory.append", {
+    "id": "incident-helper",
+    "lesson": "Check the gateway timeline before retrying.",
+})
+await rpc("agents.skills.register", {
+    "id": "incident-helper",
+    "skill_md": SKILL_MD,
+})
+```
+
+Files live under `~/.fusion-agent-studio/agents/<id>/`: `AGENT.md`, `MEMORY.md`, `memory/*.md`, `skills/<skill_id>/SKILL.md`, and the SQLite `agents/index.db`. Memory recall scans at most 200 newest Markdown files, excludes `MEMORY.md`, and applies the shared 14-day half-life decay. Invalid memory files return visible errors.
+
+The existing `skills.*` namespace also exposes the global marketplace backed by `~/.fusion-agent-studio/skills/` and `skills/index.db`. It uses the same `SkillsStore` and `SKILL.md` parser as `skills.install`, `skills.load`, AgentSkills compatibility, and fusion-memory exports.
+
+| RPC | Params | Result |
+| --- | --- | --- |
+| `skills.list` | `{query?, tags?}` | Global and per-agent skill metadata; `tags` entries must all match |
+| `skills.get` | `{skill_id}` | Complete `skill_md` plus indexed metadata |
+| `skills.register` | `{skill_md, source_agent?}` | Register globally, optionally recording its origin agent |
+| `skills.deprecate` | `{skill_id, reason}` | Persist `deprecated: true` and `deprecation_reason` in frontmatter |
+
+```python
+await rpc("skills.register", {"skill_md": SKILL_MD, "source_agent": "incident-helper"})
+await rpc("skills.list", {"query": "incident", "tags": ["operations"]})
+await rpc("skills.get", {"skill_id": "incident-review"})
+await rpc("skills.deprecate", {
+    "skill_id": "incident-review",
+    "reason": "Superseded by the safer incident runbook",
+})
+```
+
+`skill_md` requires a YAML frontmatter `name` containing only letters, numbers, underscores, and hyphens. Skill IDs are globally unique across global and per-agent registrations; conflicting owners receive an explicit error, while the same owner can update its skill. Existing AgentSkills fields such as `allowed-tools`, `triggers`, and `parameters` remain unchanged. All new `agents.*` and global `skills.*` failures return an error code and message; they do not silently ignore malformed files or failed writes.
+
 LLM 侧自动暴露两个工具：`skill_search`（按触发匹配返回技能元数据 + 注册权限规则）、`skill_invoke`（渲染技能 prompt）。带 `role="skill:<name>"` 的 `graph.execute` 即在 allowed-tools 约束下执行。
 
 ## 技能 vs 工具 vs 系统提示，何时用哪个

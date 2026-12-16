@@ -18,7 +18,8 @@ from pathlib import Path
 
 import httpx
 
-from .skills_store import DEFAULT_SKILLS_DIR, PROJECT_SKILLS_DIRS, SkillsStore
+from .paths import studio_home
+from .skills_store import PROJECT_SKILLS_DIRS, SkillsStore
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ def _resolve_store(target: str, project_root: str) -> tuple[SkillsStore, str]:
         root = Path(project_root or os.getcwd())
         skills_dir = root / PROJECT_SKILLS_DIRS[0]
         return SkillsStore(skills_dir=str(skills_dir)), str(skills_dir)
-    skills_dir = os.environ.get("FUSION_SKILLS_DIR", "") or DEFAULT_SKILLS_DIR
+    skills_dir = os.environ.get("FUSION_SKILLS_DIR", "") or str(studio_home() / "skills")
     return SkillsStore(skills_dir=skills_dir), skills_dir
 
 

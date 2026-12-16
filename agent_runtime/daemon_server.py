@@ -1471,6 +1471,9 @@ class DaemonServer:
             # every LLM-bearing call with "No available model" until restart.
             await self._ensure_mlx_attached()
             result = await handler(params)
+            if isinstance(result, dict) and result.get("status") == "error" and result.get("code"):
+                logger.warning("RPC visible error for %s code=%s", method, result["code"])
+                return self._error_response(msg_id, result["code"], result.get("message", method))
             return self._success_response(msg_id, result)
         except RpcAuthError as e:
             # e.g. auth.login with a bad apikey: auth-phase failure, 401.
@@ -1576,6 +1579,7 @@ class DaemonServer:
     def _init_sub_dispatchers(self):
         from .dispatchers import (
             AgentDispatcher,
+            AgentsDispatcher,
             ArtifactDispatcher,
             BundleDispatcher,
             ChatDispatcher,
@@ -1608,6 +1612,7 @@ class DaemonServer:
             DeployDispatcher(self),
             KnowledgeDispatcher(self),
             AgentDispatcher(self),
+            AgentsDispatcher(self),
             ChatDispatcher(self),
             TeamDispatcher(self),
             TeamsDispatcher(self),

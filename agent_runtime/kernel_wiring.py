@@ -222,9 +222,10 @@ def build_sandbox_policy() -> SandboxPolicy | None:
 def build_skill_registry(runtime) -> tuple[SkillRegistry, int] | None:
     engine = getattr(runtime, "permission_engine", None)
     try:
-        from .skills_store import DEFAULT_SKILLS_DIR, SkillsStore
+        from .paths import studio_home
+        from .skills_store import SkillsStore
 
-        skills_dir = os.environ.get("FUSION_SKILLS_DIR", "").strip() or DEFAULT_SKILLS_DIR
+        skills_dir = os.environ.get("FUSION_SKILLS_DIR", "").strip() or str(studio_home() / "skills")
         store = SkillsStore(skills_dir=skills_dir)
         metas = store.list_skills()
     except Exception as e:

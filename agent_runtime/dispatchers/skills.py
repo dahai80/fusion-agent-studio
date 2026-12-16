@@ -13,7 +13,10 @@ logger = logging.getLogger(__name__)
 class SkillsDispatcher(SubDispatcher):
     def get_handlers(self) -> dict[str, Callable]:
         return {
-            "skills.list": self._handle_list,
+            "skills.list": self._handle_market_list,
+            "skills.get": self._handle_get,
+            "skills.register": self._handle_register,
+            "skills.deprecate": self._handle_deprecate,
             "skills.load": self._handle_load,
             "skills.install": self._handle_install,
             "skills.delete": self._handle_delete,
@@ -223,6 +226,62 @@ class SkillsDispatcher(SubDispatcher):
         logger.info("skills.list count=%d", len(skills))
         return {"status": "ok", "skills": skills}
 
+    async def _handle_market_list(self, params: dict) -> dict:
+        try:
+            skills = self._store().search_skills(params.get("query", ""), params.get("tags"))
+            for skill in skills:
+                self._plane().ensure("skill", skill["name"], origin="skills-store")
+            logger.info("skills.list query=%s count=%d", params.get("query", ""), len(skills))
+            return {"status": "ok", "skills": skills, "count": len(skills)}
+        except Exception as exc:
+            logger.exception("skills.list failed")
+            return {"status": "error", "code": "skills_persistence_failed", "message": str(exc)}
+
+    async def _handle_get(self, params: dict) -> dict:
+        try:
+            skill = self._store().get_skill(params.get("skill_id"))
+            if skill is None:
+                return {
+                    "status": "error",
+                    "code": "skills_not_found",
+                    "message": f"skill not found: {params.get('skill_id')}",
+                }
+            return {"status": "ok", "skill": skill}
+        except ValueError as exc:
+            return {"status": "error", "code": "skills_invalid_params", "message": str(exc)}
+        except Exception as exc:
+            logger.exception("skills.get failed")
+            return {"status": "error", "code": "skills_persistence_failed", "message": str(exc)}
+
+    async def _handle_register(self, params: dict) -> dict:
+        try:
+            skill = self._store().register_skill(
+                params.get("skill_md"), str(params.get("source_agent", "") or "")
+            )
+            self._plane().ensure("skill", skill["name"], origin="skills-store")
+            return {"status": "ok", "skill": skill}
+        except ValueError as exc:
+            return {"status": "error", "code": "skills_invalid_params", "message": str(exc)}
+        except Exception as exc:
+            logger.exception("skills.register failed")
+            return {"status": "error", "code": "skills_persistence_failed", "message": str(exc)}
+
+    async def _handle_deprecate(self, params: dict) -> dict:
+        try:
+            skill = self._store().deprecate_skill(params.get("skill_id"), params.get("reason"))
+            return {"status": "ok", "skill": skill}
+        except KeyError as exc:
+            return {
+                "status": "error",
+                "code": "skills_not_found",
+                "message": str(exc.args[0]) if exc.args else "skill not found",
+            }
+        except ValueError as exc:
+            return {"status": "error", "code": "skills_invalid_params", "message": str(exc)}
+        except Exception as exc:
+            logger.exception("skills.deprecate failed")
+            return {"status": "error", "code": "skills_persistence_failed", "message": str(exc)}
+
     async def _handle_load(self, params: dict) -> dict:
         name = str(params.get("name", ""))
         if not name:
@@ -250,7 +309,13 @@ class SkillsDispatcher(SubDispatcher):
         name = str(params.get("name", ""))
         if not name:
             return {"status": "error", "message": "name required"}
-        ok = self._store().uninstall_skill(name)
+        try:
+            ok = self._store().uninstall_skill(name)
+        except ValueError as exc:
+            return {"status": "error", "code": "skills_invalid_params", "message": str(exc)}
+        except Exception as exc:
+            logger.exception("skills.delete failed name=%s", name)
+            return {"status": "error", "code": "skills_persistence_failed", "message": str(exc)}
         if not ok:
             return {"status": "error", "message": f"skill not found: {name}"}
         self._plane().unregister("skill", name)
