@@ -1,3 +1,21 @@
+---
+doc_id: fusion-agent-studio/guide/16-production-handoffs
+product: fusion-agent-studio
+class: platform
+entry: service
+doc_type: guide
+title: {zh: 生产环境五角色交付, en: Production Five-Role Handoffs}
+audience: operator
+status: stable
+version: 0.19.23
+updated: 2026-12-16
+owner: "@dahai"
+source_of_truth:
+  - docs/guides/16-production-handoffs.md
+  - agent_runtime/role_orchestrator.py
+  - agent_runtime/handoff_contracts.py
+---
+
 # Production five-role handoffs
 
 `AgentRuntime.create_role_orchestrator()` runs the `product`, `architect`, `dev`, `qa`, and `deploy` role graphs through the existing runtime. Each graph uses the configured LLM/tool funnels, permission engine, checkpoints, and trajectory writer. There is no separate execution engine or feature flag.
