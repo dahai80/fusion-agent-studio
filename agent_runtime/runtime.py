@@ -1002,7 +1002,6 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         )
 
         initial_input = ctx.variables.interpolate(initial_input)
-        ctx.add_message("user", initial_input)
 
         # Issue #175: lifecycle hook — user prompt submitted.
         await self._fire_tool_hooks(
@@ -1049,6 +1048,11 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                     }
                 )
                 logger.info("Auto-loaded memory for input")
+
+        # System instructions precede the triggering user message in both the
+        # conversation snapshot and every LLM request. This preserves fork
+        # history and keeps the stable project head ahead of volatile memory.
+        ctx.add_message("user", initial_input)
 
         start_node = graph.get_node(graph.start_node_id)
         system_prompt = ""
@@ -1732,6 +1736,46 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             logger.info("subagent tools registered (#487 default-on)")
         except Exception as e:
             logger.warning("subagent tools init failed: %s", e)
+
+    def create_role_orchestrator(self, role_graphs: dict, trajectory=None, gate_provider=None):
+        # #905: production role execution goes through this AgentRuntime and
+        # its existing funnels, permissions, checkpoints and trajectory writer.
+        from .role_orchestrator import RoleOrchestrator
+
+        if gate_provider is None:
+            raise ValueError("production handoffs require an authoritative gate_provider")
+        orchestrator = RoleOrchestrator(
+            runtime=self,
+            role_graphs=role_graphs,
+            trajectory=trajectory or get_trajectory_writer(),
+            gate_provider=gate_provider,
+        )
+        orchestrator._store = self.store
+        self.role_orchestrator = orchestrator
+        logger.info("production role orchestrator attached roles=%d", len(role_graphs))
+        return orchestrator
+
+    def restore_role_orchestrator(
+        self,
+        role_graphs: dict,
+        execution_id: str,
+        trajectory=None,
+        gate_provider=None,
+    ):
+        from .role_orchestrator import RoleOrchestrator
+
+        orchestrator = RoleOrchestrator.restore(
+            self.store,
+            session_id=execution_id,
+            runtime=self,
+            role_graphs=role_graphs,
+            trajectory=trajectory or get_trajectory_writer(),
+            gate_provider=gate_provider,
+        )
+        orchestrator._store = self.store
+        self.role_orchestrator = orchestrator
+        logger.info("production role orchestrator restored roles=%d", len(role_graphs))
+        return orchestrator
 
     def _register_team_lead_tools(self) -> None:
         # #707: consumer-side lead judgment loop — team_board / team_assign /
