@@ -867,6 +867,12 @@ pytest tests/
 # Run with coverage
 pytest tests/ --cov=agent_runtime --cov=tools --cov=server
 
+# Reproduce the Researcher multi-hop retrieval ablation (#913)
+python tests/proof/prove_researcher_ablation.py
+```
+
+The Researcher ablation uses 18 manually authored synthetic cases (nine 2-hop, nine 3-hop), equal search budgets, and the production citation-pool lock. It writes raw rows and metrics to `tests/proof/evidence/issue_913_ablation.json`. The deterministic treatment improves evidence coverage, but production integration remains disabled until live local-model citation selection, an independent held-out set, and Editor evidence-bundle acceptance are verified. `answer_accuracy` in this fixture means all gold evidence is cited; it is not a natural-language model-quality score.
+
 # Create a new tool
 python -c "from tools.plugin_manager import PluginManager; from tools.registry import ToolRegistry; pm = PluginManager(ToolRegistry()); pm.create_plugin_template('my_tool')"
 
