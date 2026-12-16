@@ -1,6 +1,7 @@
 """Sub-dispatcher modules for DaemonServer RPC decomposition."""
 
 from .agent import AgentDispatcher
+from .agents import AgentsDispatcher
 from .artifact import ArtifactDispatcher
 from .base import SubDispatcher
 from .bundle import BundleDispatcher
@@ -35,6 +36,7 @@ __all__ = [
     "DeployDispatcher",
     "KnowledgeDispatcher",
     "AgentDispatcher",
+    "AgentsDispatcher",
     "ChatDispatcher",
     "TeamDispatcher",
     "TeamsDispatcher",

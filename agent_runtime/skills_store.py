@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import shutil
+import sqlite3
+import time
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
@@ -12,6 +15,10 @@ import yaml
 from .paths import studio_home
 
 logger = logging.getLogger(__name__)
+
+
+class SkillValidationError(ValueError):
+    pass
 
 DEFAULT_SKILLS_DIR = str(studio_home() / "skills")
 DEFAULT_PLUGIN_SKILLS_DIR = str(studio_home() / "plugins")
@@ -32,6 +39,10 @@ class SkillMeta:
     output_template: str = ""
     parameters: dict = field(default_factory=dict)
     source: str = ""
+    tags: list[str] = field(default_factory=list)
+    source_agent: str = ""
+    deprecated: bool = False
+    deprecation_reason: str = ""
     # #498: AgentSkills trigger surface — {"keywords": [...], "paths": [...]}.
     # Keywords match the user text (case-insensitive substring); paths are
     # fnmatch globs matched against the working-file context.
@@ -49,6 +60,10 @@ class SkillMeta:
             "output_template": self.output_template,
             "parameters": self.parameters,
             "source": self.source,
+            "tags": list(self.tags),
+            "source_agent": self.source_agent,
+            "deprecated": self.deprecated,
+            "deprecation_reason": self.deprecation_reason,
             "triggers": {
                 "keywords": list(self.triggers.get("keywords") or []),
                 "paths": list(self.triggers.get("paths") or []),
@@ -99,12 +114,23 @@ def parse_skill_md(content: str, fallback_name: str = "") -> tuple[SkillMeta, st
         try:
             data = yaml.safe_load(m.group(1)) or {}
         except yaml.YAMLError as e:
-            logger.warning("skill frontmatter parse failed: %s", e)
-            data = {}
+            if "permissions:" in m.group(1):
+                logger.info("skill frontmatter deferred to harness permissions parser: %s", e)
+                return meta, body.strip()
+            raise SkillValidationError(f"invalid skill frontmatter: {e}") from e
         if isinstance(data, dict):
             meta.name = str(data.get("name", fallback_name))
             meta.description = str(data.get("description", ""))
             meta.version = str(data.get("version", ""))
+            tags = data.get("tags") or []
+            if isinstance(tags, str):
+                tags = [tag.strip() for tag in tags.split(",") if tag.strip()]
+            meta.tags = [str(tag) for tag in tags]
+            meta.source_agent = str(data.get("source_agent") or data.get("source-agent") or "")
+            meta.deprecated = bool(data.get("deprecated", False))
+            meta.deprecation_reason = str(
+                data.get("deprecation_reason") or data.get("deprecation-reason") or ""
+            )
             at = data.get("allowed-tools") or data.get("allowed_tools") or data.get("tools") or []
             if isinstance(at, str):
                 at = [t.strip() for t in at.split(",") if t.strip()]
@@ -135,6 +161,12 @@ def parse_skill_md(content: str, fallback_name: str = "") -> tuple[SkillMeta, st
                 "triggers",
                 "keywords",
                 "paths",
+                "tags",
+                "source_agent",
+                "source-agent",
+                "deprecated",
+                "deprecation_reason",
+                "deprecation-reason",
             }
             meta.extra = {k: v for k, v in data.items() if k not in known}
     if not meta.name:
@@ -223,12 +255,209 @@ class SkillsStore:
         # AgentSkills-format skills alongside native plugins.
         self.extra_dirs = [Path(d) for d in (extra_dirs or [])]
         self.skills_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = self.skills_dir / "index.db"
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS skill_registry (
+                    skill_id TEXT PRIMARY KEY,
+                    path TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
+            )
+        self._rebuild_index()
         logger.info(
             "SkillsStore init user_dir=%s project_dir=%s extra_dirs=%s",
             self.skills_dir,
             self.project_dir or "-",
             [str(d) for d in self.extra_dirs],
         )
+
+    def _connect(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def connection():
+            conn = sqlite3.connect(self.db_path, timeout=10)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA busy_timeout=5000")
+                yield conn
+                conn.commit()
+            finally:
+                conn.close()
+
+        return connection()
+
+    def _read_index(self, skill_id: str) -> dict:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM skill_registry WHERE skill_id = ?", (skill_id,)
+            ).fetchone()
+        return json.loads(row["metadata_json"]) if row else {}
+
+    def _index_skill(self, skill_id: str, metadata: dict) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO skill_registry (skill_id, path, metadata_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(skill_id) DO UPDATE SET
+                    path = excluded.path,
+                    metadata_json = excluded.metadata_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    skill_id,
+                    str(metadata.get("path", "")),
+                    json.dumps(metadata, ensure_ascii=False),
+                    time.time(),
+                ),
+            )
+
+    def _remove_index(self, skill_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM skill_registry WHERE skill_id = ?", (skill_id,))
+
+    def _rebuild_index(self) -> None:
+        for directory in sorted(self.skills_dir.iterdir()):
+            if not directory.is_dir() or not (directory / "SKILL.md").is_file():
+                continue
+            meta, _ = parse_skill_md(
+                (directory / "SKILL.md").read_text(encoding="utf-8"), directory.name
+            )
+            meta.path = str(directory / "SKILL.md")
+            meta.source = meta.source or "user"
+            previous = self._read_index(meta.name)
+            for key in ("source_agent", "deprecated", "deprecation_reason"):
+                if previous.get(key):
+                    setattr(meta, key, previous[key])
+            self._index_skill(meta.name, meta.to_dict())
+
+    def _global_skill(self, row: dict) -> dict:
+        return {"skill_id": row["name"], **row}
+
+    def search_skills(self, query: str = "", tags: list[str] | str | None = None) -> list[dict]:
+        if isinstance(tags, str):
+            tags = [tags]
+        required = {str(tag).lower() for tag in (tags or [])}
+        query_lower = str(query or "").strip().lower()
+        with self._connect() as conn:
+            indexed = [
+                json.loads(row["metadata_json"])
+                for row in conn.execute("SELECT metadata_json FROM skill_registry").fetchall()
+            ]
+        merged = {row["name"]: row for row in self.list_skills()}
+        merged.update({row["name"]: row for row in indexed})
+        out = []
+        for name in sorted(merged):
+            row = merged[name]
+            if not Path(row["path"]).is_file():
+                continue
+            tags_lower = {str(tag).lower() for tag in row.get("tags") or []}
+            if not required.issubset(tags_lower):
+                continue
+            if query_lower and query_lower not in " ".join(
+                [row["name"], row.get("description", ""), " ".join(row.get("tags") or [])]
+            ).lower():
+                continue
+            out.append(self._global_skill(row))
+        return out
+
+    def register_skill(
+        self, skill_md: str, source_agent: str = "", skills_dir: Path | None = None, index_store=None
+    ) -> dict:
+        if not isinstance(skill_md, str) or not skill_md.strip():
+            raise ValueError("skill_md must be non-empty")
+        meta, _ = parse_skill_md(skill_md)
+        if not meta.name:
+            raise ValueError("skill_md requires a frontmatter name")
+        path = self._skill_path(meta.name, skills_dir)
+        index = index_store or self
+        previous_index = index._read_index(meta.name)
+        owner = str(previous_index.get("source_agent", "") or "")
+        if previous_index and owner != source_agent:
+            raise ValueError(f"skill already registered: {meta.name}")
+        if previous_index and Path(previous_index.get("path", "")).resolve() != path.resolve():
+            raise ValueError(f"skill already registered at another path: {meta.name}")
+        previous_content = path.read_text(encoding="utf-8") if path.exists() else ""
+        created_dir = not path.parent.exists()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(skill_md if skill_md.endswith("\n") else skill_md + "\n", encoding="utf-8")
+        try:
+            loaded = SkillsStore(str(path.parent.parent), extra_dirs=[]).load_skill(meta.name)
+            if loaded is None:
+                raise RuntimeError(f"skill was not readable after registration: {meta.name}")
+            metadata = dict(loaded["meta"])
+            if source_agent:
+                metadata["source_agent"] = str(source_agent)
+            index._index_skill(meta.name, metadata)
+        except Exception:
+            if previous_content:
+                path.write_text(previous_content, encoding="utf-8")
+            elif created_dir:
+                shutil.rmtree(path.parent)
+            elif path.exists():
+                path.unlink()
+            if previous_index:
+                index._index_skill(meta.name, previous_index)
+            else:
+                index._remove_index(meta.name)
+            raise
+        logger.info("skills.register id=%s source_agent=%s", meta.name, source_agent or "-")
+        return index._global_skill(index._read_index(meta.name))
+
+    def get_skill(self, skill_id: str) -> dict | None:
+        if not re.match(r"^[A-Za-z0-9_-]+$", str(skill_id or "")):
+            return None
+        indexed = self._read_index(skill_id)
+        if indexed and Path(indexed["path"]).is_file():
+            path = Path(indexed["path"])
+            return {"skill_id": skill_id, "meta": indexed, "skill_md": path.read_text(encoding="utf-8")}
+        for discovered in self.list_skills():
+            if discovered["name"] != skill_id:
+                continue
+            self._index_skill(skill_id, discovered)
+            return {
+                "skill_id": skill_id,
+                "meta": discovered,
+                "skill_md": Path(discovered["path"]).read_text(encoding="utf-8"),
+            }
+        return None
+
+    def deprecate_skill(self, skill_id: str, reason: str) -> dict:
+        reason = str(reason or "").strip()
+        if not reason:
+            raise ValueError("reason must be non-empty")
+        skill = self.get_skill(skill_id)
+        if skill is None:
+            raise KeyError(f"skill not found: {skill_id}")
+        content = skill["skill_md"]
+        match = _FRONTMATTER_RE.match(content)
+        if match:
+            data = yaml.safe_load(match.group(1)) or {}
+            body = content[match.end() :]
+        else:
+            data = {"name": skill_id}
+            body = content
+        data["deprecated"] = True
+        data["deprecation_reason"] = reason
+        updated = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n\n{body.lstrip()}"
+        path = Path(skill["meta"]["path"])
+        path.write_text(updated, encoding="utf-8")
+        metadata = dict(skill["meta"])
+        metadata.update({"deprecated": True, "deprecation_reason": reason})
+        try:
+            self._index_skill(skill_id, metadata)
+        except Exception:
+            path.write_text(content, encoding="utf-8")
+            logger.exception("skills.deprecate index failed id=%s; file restored", skill_id)
+            raise
+        logger.info("skills.deprecate id=%s reason_len=%d", skill_id, len(reason))
+        return self._global_skill(self._read_index(skill_id))
 
     @classmethod
     def with_project_dirs(
@@ -243,9 +472,16 @@ class SkillsStore:
             "",
         )
         return cls(
-            skills_dir=skills_dir,
+            skills_dir=skills_dir or str(studio_home() / "skills"),
             project_dir=project_dir,
-            extra_dirs=extra_dirs if extra_dirs is not None else [DEFAULT_PLUGIN_SKILLS_DIR],
+            extra_dirs=(
+                extra_dirs
+                if extra_dirs is not None
+                else [DEFAULT_PLUGIN_SKILLS_DIR]
+                if DEFAULT_PLUGIN_SKILLS_DIR
+                != str(Path.home() / ".fusion-agent-studio" / "plugins")
+                else [str(studio_home() / "plugins")]
+            ),
         )
 
     def search_dirs(self) -> list[Path]:
@@ -280,10 +516,14 @@ class SkillsStore:
         )
         return matched
 
-    def _skill_path(self, name: str) -> Path:
-        if not re.match(r"^[A-Za-z0-9_-]+$", name):
+    def _skill_path(self, name: str, root: Path | None = None) -> Path:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(name or "")):
             raise ValueError(f"invalid skill name: {name!r}")
-        return self.skills_dir / name / "SKILL.md"
+        base = (root or self.skills_dir).resolve()
+        path = base / name / "SKILL.md"
+        if path.parent.parent != base:
+            raise ValueError(f"invalid skill name: {name!r}")
+        return path
 
     def _resolve(self, name: str) -> Path | None:
         if not re.match(r"^[A-Za-z0-9_-]+$", name):
@@ -319,7 +559,13 @@ class SkillsStore:
                 meta.path = str(skill_md)
                 if meta.name == d.name or not meta.name:
                     meta.name = d.name
-                meta.source = base.name if base != self.skills_dir else "user"
+                meta.source = "user" if base == self.skills_dir else base.name
+                if base == self.skills_dir:
+                    indexed = self._read_index(meta.name)
+                    for key in ("source_agent", "deprecated", "deprecation_reason"):
+                        if indexed.get(key):
+                            setattr(meta, key, indexed[key])
+                    self._index_skill(meta.name, meta.to_dict())
                 merged[meta.name] = meta.to_dict()
         return [merged[k] for k in sorted(merged)]
 
@@ -338,6 +584,10 @@ class SkillsStore:
             return None
         meta.path = str(p)
         meta.source = "user" if p.parent.parent == self.skills_dir else p.parent.parent.name
+        indexed = self._read_index(name)
+        for key in ("source_agent", "deprecated", "deprecation_reason"):
+            if indexed.get(key):
+                setattr(meta, key, indexed[key])
         return {"meta": meta.to_dict(), "body": body}
 
     def commands(self) -> list[dict]:
@@ -387,19 +637,34 @@ class SkillsStore:
         }
 
     def install_skill(self, name: str, content: str) -> dict:
-        # Validate caller-supplied name first — frontmatter name never
-        # overrides the directory (path-traversal safety).
         p = self._skill_path(name)
-        meta, body = parse_skill_md(content, name)
-        if meta.name and meta.name != name:
-            logger.info(
-                "install_skill frontmatter name %r ignored, dir name %r wins",
-                meta.name,
-                name,
-            )
-            meta.name = name
+        meta, _ = parse_skill_md(content, name)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", meta.name):
+            raise ValueError(f"invalid skill name: {meta.name!r}")
+        meta.path = str(p)
+        meta.source = "user"
+        previous = self._read_index(meta.name)
+        if previous and Path(previous.get("path", "")).resolve() != p.resolve():
+            raise ValueError(f"skill already registered at another path: {meta.name}")
+        previous_content = p.read_text(encoding="utf-8") if p.exists() else ""
+        if previous:
+            previous_content = Path(previous["path"]).read_text(encoding="utf-8")
+        for key in ("source_agent", "deprecated", "deprecation_reason"):
+            if previous.get(key):
+                setattr(meta, key, previous[key])
+        created_dir = not p.parent.exists()
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content if content.endswith("\n") else content + "\n", encoding="utf-8")
+        try:
+            self._index_skill(meta.name, meta.to_dict())
+        except Exception:
+            if previous_content:
+                p.write_text(previous_content, encoding="utf-8")
+            elif created_dir:
+                shutil.rmtree(p.parent)
+            elif p.exists():
+                p.unlink()
+            raise
         logger.info("skill installed name=%s path=%s", name, p)
         return {"name": name, "path": str(p)}
 
@@ -411,6 +676,15 @@ class SkillsStore:
             return False
         if not d.exists():
             return False
+        path = d / "SKILL.md"
+        content = path.read_text(encoding="utf-8") if path.is_file() else ""
         shutil.rmtree(d)
+        try:
+            self._remove_index(name)
+        except Exception:
+            d.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+            logger.exception("skills.uninstall index failed name=%s; file restored", name)
+            raise
         logger.info("skill uninstalled name=%s", name)
         return True

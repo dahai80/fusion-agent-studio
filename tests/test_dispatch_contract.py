@@ -12,6 +12,7 @@ import pytest
 
 from agent_runtime.dispatchers import (
     AgentDispatcher,
+    AgentsDispatcher,
     ArtifactDispatcher,
     BundleDispatcher,
     SkillsDispatcher,
@@ -24,6 +25,7 @@ from agent_runtime.dispatchers import (
 # before it ships, not just teams.*.
 _ALL_DISPATCHERS = [
     AgentDispatcher,
+    AgentsDispatcher,
     ArtifactDispatcher,
     BundleDispatcher,
     SkillsDispatcher,
