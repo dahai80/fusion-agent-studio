@@ -212,11 +212,12 @@ def render_skill_prompt(body: str, params: dict, output_template: str = "") -> s
 class SkillsStore:
     def __init__(
         self,
-        skills_dir: str = DEFAULT_SKILLS_DIR,
+        skills_dir: str | None = None,
         project_dir: str = "",
         extra_dirs: list[str] | None = None,
     ):
-        self.skills_dir = Path(skills_dir)
+        resolved_dir = skills_dir or str(studio_home() / "skills")
+        self.skills_dir = Path(resolved_dir)
         self.project_dir = Path(project_dir) if project_dir else None
         # #498: SKILL.md dirs beyond user/project — plugin dir ships
         # AgentSkills-format skills alongside native plugins.
@@ -232,7 +233,7 @@ class SkillsStore:
     @classmethod
     def with_project_dirs(
         cls,
-        skills_dir: str = DEFAULT_SKILLS_DIR,
+        skills_dir: str | None = None,
         project_root: str = "",
         extra_dirs: list[str] | None = None,
     ) -> SkillsStore:

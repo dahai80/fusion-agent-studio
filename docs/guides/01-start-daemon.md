@@ -124,4 +124,49 @@ cron 定时任务依赖 daemon 常驻——daemon 被关停后没人拉起，定
 
 ---
 
+## 7. Active-run 控制契约（#903）
+
+daemon 为每个活跃执行维护 SQLite/WAL 控制账本（`run_control.db`），保证取消/恢复/崩溃后语义一致。
+
+### graph.cancel
+
+取消正在运行的图执行。会停止 asyncio 任务、关闭流式 HTTP、终止子进程组，并写检查点。
+
+```python
+await rpc("graph.cancel", {"execution_id": execution_id, "reason": "operator request"})
+```
+
+返回 `{execution_id, status: "canceled", checkpoint_ref, drained: bool}`。超时未 drain 时 `drained=false`。
+
+### graph.resume
+
+从检查点恢复执行。若存在未解决的外部副作用（工具调用已发出但结果未知），返回 `outcome_unknown` 而非重复执行。
+
+```python
+await rpc("graph.resume", {"graph_id": graph_id, "session_id": session_id})
+```
+
+### graph.status
+
+查询执行状态。优先读活跃任务，回退读证据日志。
+
+```python
+await rpc("graph.status", {"execution_id": execution_id})
+```
+
+`status` 可能值：`running` / `completed` / `failed` / `cancelled` / `outcome_unknown`。`outcome_unknown` 表示外部副作用结果不可确定，需人工核查。
+
+### 终态语义
+
+| 状态 | 含义 |
+|------|------|
+| `completed` | 正常结束，所有外部副作用已确认 |
+| `failed` | 明确错误（模型错误、工具异常、预算耗尽） |
+| `canceled` | 操作者取消，已 drain |
+| `outcome_unknown` | 外部副作用已发出但结果未知（崩溃/超时/取消后无法确认） |
+
+`outcome_unknown` 的任务在 TaskStore 中标记为 `failed`，`last_result.control_status` 保留 `outcome_unknown` 供消费者区分。
+
+---
+
 下一篇：[02 创建你的第一个 Agent](./02-create-agent.md)

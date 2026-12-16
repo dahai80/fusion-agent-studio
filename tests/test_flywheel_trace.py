@@ -100,6 +100,20 @@ async def test_session_end_emits_clean_trace(tmp_path):
 
 @requires_emitter
 @pytest.mark.asyncio
+async def test_reused_emitter_retains_provenance_constants(tmp_path):
+    rt = AgentRuntime(llm_gateway=None, tool_registry=ToolRegistry())
+    rt.tools.register(ProbeTool())
+    async for _ in rt.execute_graph(_tool_graph("gfw-first"), "go"):
+        pass
+    async for _ in rt.execute_graph(_tool_graph("gfw-second"), "go"):
+        pass
+    records = _read_records(tmp_path, "traces")
+    assert [rec["graph_name"] for rec in records] == ["gfw-first", "gfw-second"]
+    assert all(rec["provenance"]["has_tainted_input"] is False for rec in records)
+
+
+@requires_emitter
+@pytest.mark.asyncio
 async def test_permission_deny_quarantines_trace(tmp_path):
     from agent_runtime.permissions import PermissionRule
 
