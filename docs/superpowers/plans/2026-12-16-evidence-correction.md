@@ -1,3 +1,20 @@
+---
+doc_id: fusion-agent-studio/guide/2026-12-16-evidence-correction-plan
+product: fusion-agent-studio
+class: platform
+entry: service
+doc_type: guide
+title: {zh: Evidence Correction Implementation Plan, en: Evidence Correction Implementation Plan}
+audience: engineer
+status: draft
+version: 0.19.23
+updated: 2026-12-16
+owner: "@dahai"
+source_of_truth:
+  - docs/superpowers/plans/2026-12-16-evidence-correction.md
+  - docs/superpowers/specs/2026-12-16-evidence-correction-design.md
+---
+
 # Evidence Correction Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax for tracking.

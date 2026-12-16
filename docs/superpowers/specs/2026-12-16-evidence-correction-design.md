@@ -1,3 +1,20 @@
+---
+doc_id: fusion-agent-studio/guide/2026-12-16-evidence-correction-design
+product: fusion-agent-studio
+class: platform
+entry: service
+doc_type: guide
+title: {zh: Evidence-Driven Correction Design, en: Evidence-Driven Correction Design}
+audience: engineer
+status: draft
+version: 0.19.23
+updated: 2026-12-16
+owner: "@dahai"
+source_of_truth:
+  - agent_runtime/evidence_correction.py
+  - docs/superpowers/specs/2026-12-16-evidence-correction-design.md
+---
+
 # Evidence-Driven Correction Design
 
 Issue: [#906](https://github.com/dahai80/fusion-agent-studio/issues/906)
