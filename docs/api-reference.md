@@ -63,7 +63,19 @@ English (constraints): pagination `limit` parameters are capped; the execute eve
 
 中文：`agent_runtime/daemon_server.py` 在 `/tmp/fusion-studio.sock`（或 `FUSION_SOCKET_DIR` 私有目录，0700；`FUSION_STUDIO_SOCKET` 可指定完整路径）提供 JSON-RPC 2.0，方法名 `module.action`（如 `task.submit`、`agent.create`）。分发到 16 个 SubDispatcher（agent/artifact/chat/deploy/infra/knowledge/marketplace/mcp/memory/planner/plugin/safety/team/trainer/workflow）。socket 权限 0600 且校验对端 UID；`FUSION_AUTH_ENFORCE` 可开启认证。这是 fusion-studio GUI 的主 API。
 
-English: `agent_runtime/daemon_server.py` serves JSON-RPC 2.0 on `/tmp/fusion-studio.sock` (or a private dir via `FUSION_SOCKET_DIR`, mode 0700; full path via `FUSION_STUDIO_SOCKET`). Methods are named `module.action` (e.g. `task.submit`, `agent.create`) and dispatch to 16 SubDispatcher modules (agent/artifact/chat/deploy/infra/knowledge/marketplace/mcp/memory/planner/plugin/safety/team/trainer/workflow). The socket is 0600 with peer-UID checks; `FUSION_AUTH_ENFORCE` enables auth. This is the primary API of the fusion-studio GUI.
+English: `agent_runtime/daemon_server.py` serves JSON-RPC 2.0 on `/tmp/fusion-studio.sock` (or a private dir via `FUSION_SOCKET_DIR`, mode 0700; full path via `FUSION_STUDIO_SOCKET`). Methods are named `module.action` (e.g. `task.submit`, `agent.create`) and dispatch to the registered SubDispatcher modules. The socket is 0600 with peer-UID checks; `FUSION_AUTH_ENFORCE` enables auth. This is the primary API of the fusion-studio GUI.
+
+### Persistent agents and global skills
+
+中文：`agents.list/get/register/unregister` 管理 `~/.fusion-agent-studio/agents/<id>/` 下的持久化定义；`agents.memory.append/list` 写入并按 memdir 规则检索 Markdown 记忆；`agents.skills.list/register` 管理该 agent 的技能。`skills.list/get/register/deprecate` 是全局技能市场接口，复用现有 `SkillsStore`、`~/.fusion-agent-studio/skills/` 和 AgentSkills `SKILL.md` 格式。所有数据与 SQLite 索引在 daemon 重启后保留。
+
+English: `agents.list/get/register/unregister` manage durable definitions under `~/.fusion-agent-studio/agents/<id>/`; `agents.memory.append/list` write and retrieve Markdown memories with memdir selection; `agents.skills.list/register` manage private distilled skills. `skills.list/get/register/deprecate` expose the global marketplace through the existing `SkillsStore`, `~/.fusion-agent-studio/skills/`, and AgentSkills `SKILL.md` format. Files and SQLite indexes survive daemon restarts. See `docs/guides/04-install-skills.md` for parameters, storage layout, and examples.
+
+### Verification and correction
+
+`verify.verify` makes one advisory LLM judgment; caller retry counts are ignored. `verify.correct` runs a bounded correction episode from deterministic gate evidence or explicit calibrated advisory provenance. Its `graph` produces candidates through `AgentRuntime`; `gates` map gate IDs to registered tools admitted through `ToolFunnel`. Required parameters include `original_candidate`, exact-candidate `original_evidence`, `graph`, and `gates`; optional budgets are `max_attempts`, `max_tokens`, `max_turns`, and `max_seconds`. `original_usage`, `versions`, `trigger`, and `advisory_judge` preserve accounting, provenance, and optional review.
+
+`verify.episode` returns the durable original failure, attempts, evidence deltas, versions, separate first-pass/cumulative usage, and terminal stop reason. `verify.revoke` revokes an active lease without rewriting a terminal outcome. Every correction response has `first_pass_eligible=false` and `deployment_authorized=false`. See [Evidence-driven correction](guides/17-evidence-correction.md) for the candidate/evidence contract.
 
 ## 3. WebSocket 事件（:11433）/ WebSocket events (:11433)
 

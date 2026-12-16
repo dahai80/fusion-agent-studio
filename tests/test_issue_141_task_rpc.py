@@ -63,8 +63,10 @@ def socket_path():
 
 
 @pytest.fixture
-async def daemon(socket_path, tmp_path):
-    # Inject a temporary tasks.db, do not pollute the user's real DB.
+async def daemon(socket_path, tmp_path, monkeypatch):
+    # Inject temporary stores and hold background execution so RPC state
+    # transitions remain deterministic. Execution behavior has its own suite.
+    monkeypatch.setenv("FUSION_TASK_EXECUTOR_DISABLED", "1")
     d = DaemonServer(
         socket_path=socket_path,
         ws_port=0,

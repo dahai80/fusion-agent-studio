@@ -37,6 +37,7 @@ from fusion_core.config import client_key as _fusion_client_key
 from fusion_core.config import gateway_admin_key as _fusion_gateway_admin_key
 from fusion_core.config import resolve_api_key as _fusion_resolve_api_key
 
+from .active_run_control import ActiveRunControl
 from .chat_engine import ChatEngine
 from .code_sandbox import CodeSandbox
 from .graph import AgentGraph, NodeConfig
@@ -305,6 +306,18 @@ class DaemonServer:
         # the stub eviction and planner tests hit the live model nondeterministically).
         self._mlx_attach_enabled = True
         self._active_executions: dict[str, asyncio.Task] = {}
+        self._execution_tasks: dict[str, str] = {}
+        self._execution_checkpoints: dict[str, Any] = {}
+        self._execution_contexts: dict[str, Any] = {}
+        self._cancel_results: dict[str, dict] = {}
+        self._cancel_lock = asyncio.Lock()
+        self._cancel_drain_timeout = 5.0
+        control_path = (
+            Path(store_path).parent / "run_control.db"
+            if store_path
+            else studio_home() / "run_control.db"
+        )
+        self._run_control = ActiveRunControl(control_path)
         self._active_chains: dict[str, asyncio.Task] = {}
         self._code_tasks: dict[str, dict] = {}
 
@@ -745,6 +758,9 @@ class DaemonServer:
         # WS default-on degrade must apply when embedders call start() directly).
         self._validate_config()
         self._stopping = False
+        if not self._run_control.is_open:
+            self._run_control.reopen()
+        self._run_control.recover_all()
         # E7: WS default-on (D-1 token auth NOT relaxed) — no FUSION_WS_TOKEN
         # degrades to off with a warning, daemon still starts. Resolved once
         # here into instance state so daemon.status reflects the real surface.
@@ -902,6 +918,16 @@ class DaemonServer:
         self._reconcile_team_launch_phases()
         await self._reconcile_expired_leases()
         self._reconcile_task_states()
+        self._reconcile_correction_episodes()
+
+    def _reconcile_correction_episodes(self) -> int:
+        try:
+            reconciled = self.store.reconcile_correction_episodes()
+            logger.info("startup correction reconciliation complete count=%d", reconciled)
+            return reconciled
+        except Exception:
+            logger.exception("startup correction reconciliation failed")
+            return 0
 
     def _reconcile_team_launch_phases(self) -> None:
         # M1-3: startup reconcile. Scan team_launch_phases WHERE phase='active'
@@ -1028,6 +1054,7 @@ class DaemonServer:
                         "execution.completed",
                         "execution.failed",
                         "execution.cancelled",
+                        "execution.outcome_unknown",
                     ):
                         final_ev = ev
                 if final_ev is None:
@@ -1065,6 +1092,18 @@ class DaemonServer:
                 elif ft == "execution.cancelled":
                     ts.update_status(task_id, "canceled")
                     logger.info("reconcile: task %s -> canceled (evidence)", task_id)
+                elif ft == "execution.outcome_unknown":
+                    ts.update_status(
+                        task_id,
+                        "failed",
+                        last_result={
+                            "execution_id": final_ev.get("execution_id", ""),
+                            "control_status": "outcome_unknown",
+                            "error": final_ev.get("error", ""),
+                            "reconciled": True,
+                        },
+                    )
+                    logger.info("reconcile: task %s -> failed/outcome_unknown (evidence)", task_id)
                 reconciled += 1
             logger.info("reconcile: %d/%d running task(s) reconciled", reconciled, len(running))
         except Exception:
@@ -1206,7 +1245,8 @@ class DaemonServer:
         if os.path.exists(self.socket_path):
             os.unlink(self.socket_path)
         self.store.close()
-        # #665: every graceful exit must be attributable — a silent stop
+        self._run_control.close()
+
         # looked like 502 roulette to callers under supervisor auto-restart.
         logger.info("Daemon stopped (stop_reason=%s)", self.stop_reason or "unknown")
 
@@ -1431,6 +1471,9 @@ class DaemonServer:
             # every LLM-bearing call with "No available model" until restart.
             await self._ensure_mlx_attached()
             result = await handler(params)
+            if isinstance(result, dict) and result.get("status") == "error" and result.get("code"):
+                logger.warning("RPC visible error for %s code=%s", method, result["code"])
+                return self._error_response(msg_id, result["code"], result.get("message", method))
             return self._success_response(msg_id, result)
         except RpcAuthError as e:
             # e.g. auth.login with a bad apikey: auth-phase failure, 401.
@@ -1536,6 +1579,7 @@ class DaemonServer:
     def _init_sub_dispatchers(self):
         from .dispatchers import (
             AgentDispatcher,
+            AgentsDispatcher,
             ArtifactDispatcher,
             BundleDispatcher,
             ChatDispatcher,
@@ -1568,6 +1612,7 @@ class DaemonServer:
             DeployDispatcher(self),
             KnowledgeDispatcher(self),
             AgentDispatcher(self),
+            AgentsDispatcher(self),
             ChatDispatcher(self),
             TeamDispatcher(self),
             TeamsDispatcher(self),
@@ -2678,6 +2723,18 @@ class DaemonServer:
             )
         )
         self._active_executions[execution_id] = bg_task
+        self._ensure_run_control(
+            execution_id,
+            task_id=task_id,
+            order_id=str(params.get("order_id", "") or task_id),
+            operation_key=str(params.get("operation_key", "") or f"graph:{graph_id}"),
+            attempt_id=str(params.get("attempt_id", "") or ""),
+            idempotency_key=str(params.get("idempotency_key", "") or ""),
+            spec_hash=str(params.get("spec_hash", "") or hashlib.sha256(graph.to_json().encode()).hexdigest()),
+            handoff_hash=str(params.get("handoff_hash", "") or ""),
+        )
+        if task_id:
+            self._execution_tasks[task_id] = execution_id
 
         # With task_id linked, mark running up front + record evidence_ref (crash recovery links via this)
         if task_id:
@@ -2923,8 +2980,40 @@ class DaemonServer:
             from .variable_manager import VariableManager
 
             agent_id = params.get("agent_id", "") or getattr(graph, "agent_id", "")
-            exec_ctx = AgentContext(session_id=session_id)
+            exec_ctx = AgentContext(session_id=session_id, variables=VariableManager())
             exec_ctx.agent_id = agent_id
+            exec_ctx.graph_id = graph_id
+            control_state = (
+                self._ensure_run_control(execution_id, task_id=task_id)
+                if getattr(self, "_run_control", None) is not None
+                else None
+            )
+            if control_state is not None:
+                exec_ctx.metadata.update(
+                    {
+                        "execution_id": execution_id,
+                        "graph_id": graph_id,
+                        "attempt_id": control_state["attempt_id"],
+                        "fencing_token": control_state["fencing_token"],
+                    }
+                )
+                rt.active_run_control = self._run_control
+                self._execution_contexts[execution_id] = exec_ctx
+                self._execution_checkpoints[execution_id] = (
+                    lambda: self._checkpoint_execution_context(execution_id)
+                )
+                self._run_control.append(
+                    execution_id,
+                    "running",
+                    fencing_token=control_state["fencing_token"],
+                    attempt_id=control_state["attempt_id"],
+                    model_version=str(params.get("model", "") or ""),
+                )
+            else:
+                logger.warning(
+                    "active run control unavailable execution=%s; ledger and checkpoint control disabled",
+                    execution_id,
+                )
             # #497: fork continuation — seed the context with the forked
             # conversation (messages snapshot at the fork event) so the new
             # run resumes history instead of starting cold.
@@ -3006,6 +3095,8 @@ class DaemonServer:
                 ):
                     ev_dict = event.to_dict() if hasattr(event, "to_dict") else {"type": str(event)}
                     events_count += 1
+                    if control_state is not None:
+                        self._record_execution_usage(execution_id, exec_ctx)
                     # #497: append structural events to the run event tree
                     # (fork surface). Per-token frames skipped inside the
                     # store; failures never break the run itself.
@@ -3042,7 +3133,13 @@ class DaemonServer:
                     if ev_dict.get("type") == "error" and not (ev_dict.get("metadata") or {}).get(
                         "tool_error"
                     ):
-                        stop_reason = "error"
+                        if (
+                            exec_ctx.stop_reason == "outcome_unknown"
+                            or "outcome_unknown" in str(ev_dict.get("content", ""))
+                        ):
+                            stop_reason = "outcome_unknown"
+                        else:
+                            stop_reason = "error"
                     # Write progress evidence + broadcast every 5 events
                     if events_count % 5 == 0:
                         self._write_evidence(
@@ -3072,24 +3169,43 @@ class DaemonServer:
                 await _stream()
 
             # #406: terminal span record so waterfall shows the run outcome.
+            if not stop_reason:
+                stop_reason = getattr(exec_ctx, "stop_reason", "") or "end_turn"
+            unresolved = (
+                self._run_control.state(execution_id)["unresolved_operations"]
+                if control_state is not None
+                else []
+            )
+            if unresolved and stop_reason not in ("error", "failed", "outcome_unknown"):
+                stop_reason = "outcome_unknown"
+                logger.error(
+                    "graph execution has unresolved effects execution=%s operations=%d",
+                    execution_id,
+                    len(unresolved),
+                )
+            terminal_status = "outcome_unknown" if stop_reason == "outcome_unknown" else (
+                "failed" if stop_reason in ("error", "failed") else "completed"
+            )
+            terminal_reason = getattr(exec_ctx, "error", "") or (
+                "outcome_unknown: external effects require reconciliation"
+                if terminal_status == "outcome_unknown"
+                else ""
+            )
+            if control_state is not None and terminal_status != "completed":
+                self._record_control_terminal(
+                    execution_id, terminal_status, exec_ctx, terminal_reason
+                )
             self._append_run_span(
                 execution_id,
                 team,
                 {
                     "type": "run_end",
-                    "status": "completed",
+                    "status": terminal_status,
                     "stop_reason": stop_reason,
                     "events_count": events_count,
                     "ts": time.time(),
                 },
             )
-
-            # N7: budget_exceeded path returns without END event — read ctx directly.
-            if not stop_reason:
-                stop_reason = getattr(exec_ctx, "stop_reason", "") or "end_turn"
-            # Completion evidence
-            if not stop_reason:
-                stop_reason = "end_turn"
             # N9 #348: run artifact versioned triple (graph + env + conversation).
             run_artifact_id = ""
             try:
@@ -3116,25 +3232,29 @@ class DaemonServer:
             self._write_evidence(
                 execution_id,
                 {
-                    "type": "execution.completed",
+                    "type": f"execution.{terminal_status}",
                     "events_count": events_count,
                     "artifact_ids": artifact_ids,
                     "run_artifact_id": run_artifact_id,
                     "stop_reason": stop_reason,
+                    "control_status": terminal_status,
+                    "error": terminal_reason,
                 },
                 team=team,
             )
             await self._broadcast_event(
-                "execution.completed",
+                f"execution.{terminal_status}",
                 {
                     "execution_id": execution_id,
                     "events_count": events_count,
                     "stop_reason": stop_reason,
+                    "control_status": terminal_status,
+                    "error": terminal_reason,
                 },
                 team=team,
             )
 
-            # Task write-back: completed + artifact_ids + evidence_ref
+            # Task write-back uses the resolved terminal outcome, never unconditional success.
             if task_id:
                 try:
                     ts = self._get_task_store()
@@ -3147,15 +3267,17 @@ class DaemonServer:
                     final_output = final_assistant_text(exec_ctx.messages)
                     ts.update_status(
                         task_id,
-                        "completed",
+                        terminal_status if terminal_status != "outcome_unknown" else "failed",
                         last_result={
                             "session_id": session_id,
                             "events": events_count,
                             "artifact_ids": artifact_ids,
                             "execution_id": execution_id,
                             "stop_reason": stop_reason,
+                            "control_status": terminal_status,
                             "run_artifact_id": run_artifact_id,
                             "output": final_output,
+                            "error": terminal_reason,
                         },
                     )
                     ev_path = str(self._evidence_path(execution_id, team))
@@ -3170,11 +3292,14 @@ class DaemonServer:
                     logger.warning("execute_async task %s writeback failed: %s", task_id, exc)
 
             logger.info(
-                "graph.execute_async %s completed: %d events, %d artifacts",
+                "graph.execute_async %s terminal=%s events=%d artifacts=%d",
                 execution_id,
+                terminal_status,
                 events_count,
                 len(artifact_ids),
             )
+            if control_state is not None and terminal_status == "completed":
+                self._record_control_terminal(execution_id, "completed", exec_ctx)
         except asyncio.CancelledError:
             # cancel: write cancelled evidence + task cancelled. #477: stop_reason is
             # set by the real cancellation path (bg_task.cancel / supervisor
@@ -3219,6 +3344,8 @@ class DaemonServer:
                 except Exception:
                     logger.warning("execute_async cancel task %s writeback failed", task_id)
             logger.info("graph.execute_async %s cancelled", execution_id)
+            if control_state is not None:
+                self._record_control_terminal(execution_id, "canceled", exec_ctx)
             raise
         except Exception as exc:
             error_msg = str(exc)
@@ -3254,15 +3381,71 @@ class DaemonServer:
                 except Exception:
                     logger.warning("execute_async fail task %s writeback failed", task_id)
             logger.exception("graph.execute_async %s failed: %s", execution_id, error_msg)
+            if control_state is not None:
+                self._record_control_terminal(
+                    execution_id, "failed", exec_ctx, error_msg
+                )
+
+    def _record_control_terminal(
+        self, execution_id: str, status: str, ctx=None, error: str = ""
+    ) -> None:
+        if ctx is not None:
+            self._record_execution_usage(execution_id, ctx)
+        state = self._run_control.state(execution_id)
+        if state is None or state["status"] in (
+            "canceled",
+            "outcome_unknown",
+            "completed",
+            "failed",
+        ):
+            return
+        if state["status"] in ("cancel_requested", "paused"):
+            return
+        if status == "completed" and state["unresolved_operations"]:
+            status = "outcome_unknown"
+            error = error or "outcome_unknown: unresolved external effects require reconciliation"
+            logger.error("completed outcome blocked by unresolved effects execution=%s", execution_id)
+        self._run_control.append(
+            execution_id,
+            status,
+            fencing_token=state["fencing_token"],
+            attempt_id=state["attempt_id"],
+            reason=error,
+        )
 
     async def _handle_graph_status(self, params: dict) -> dict:
-        # M1-2: query execution status. In _active_executions = running; absent + evidence has completed/failed = terminal.
+        # M1-2: query execution status. Control ledger is authoritative when present.
         execution_id = params.get("execution_id", "")
         team = params.get("team", "default")
         if not execution_id:
             return {"error": "execution_id is required"}
 
+        control = self._run_control.state(execution_id)
         bg_task = self._active_executions.get(execution_id)
+        if control is not None:
+            evidence_tail = self._read_evidence_tail(execution_id, team)
+            last = evidence_tail[-1] if evidence_tail else {}
+            status = control["status"]
+            if status == "accepted" and bg_task is not None and not bg_task.done():
+                status = "running"
+            elif status == "cancel_requested" and bg_task is None:
+                status = "cancelled"
+            result = {
+                "execution_id": execution_id,
+                "status": "cancelled" if status == "canceled" else status,
+                "progress": {
+                    "events_count": last.get("events_count", 0),
+                    "node_id": control["node_id"] or last.get("node_id", ""),
+                    "artifact_ids": last.get("artifact_ids", []),
+                },
+                "last_event_at": last.get("ts", control["updated_at"]),
+                "error": last.get("error", ""),
+                "control": control,
+            }
+            if bg_task is not None and bg_task.done() and status != "cancel_requested":
+                self._active_executions.pop(execution_id, None)
+            return result
+
         if bg_task is not None and not bg_task.done():
             evidence_tail = self._read_evidence_tail(execution_id, team)
             last_ev = evidence_tail[-1] if evidence_tail else {}
@@ -3292,6 +3475,8 @@ class DaemonServer:
             status = "failed"
         elif ev_type == "execution.cancelled":
             status = "cancelled"
+        elif ev_type == "execution.outcome_unknown":
+            status = "outcome_unknown"
         else:
             status = "running"
         # Clean up completed _active_executions entries
@@ -3308,22 +3493,285 @@ class DaemonServer:
             "error": last.get("error", ""),
         }
 
+    def _active_execution_id(self, execution_id: str, task_id: str) -> str:
+        if execution_id:
+            mapped = self._execution_tasks.get(task_id, "") if task_id else ""
+            if mapped and mapped != execution_id:
+                return mapped
+            return execution_id
+        if not task_id:
+            return ""
+        for active_id, active_task in self._active_executions.items():
+            if active_id.startswith(f"{task_id}:") and not active_task.done():
+                return active_id
+        return self._execution_tasks.get(task_id, "")
+
+    def _ensure_run_control(
+        self,
+        execution_id: str,
+        *,
+        task_id: str = "",
+        order_id: str = "",
+        operation_key: str = "",
+        attempt_id: str = "",
+        idempotency_key: str = "",
+        spec_hash: str = "",
+        handoff_hash: str = "",
+    ) -> dict:
+        state = self._run_control.state(execution_id)
+        if state is None:
+            event = self._run_control.append(
+                execution_id,
+                "accepted",
+                fencing_token=1,
+                attempt_id=attempt_id or uuid.uuid4().hex,
+                order_id=order_id or task_id,
+                operation_key=operation_key or f"graph:{execution_id}",
+                idempotency_key=idempotency_key or f"graph:{execution_id}",
+                spec_hash=spec_hash,
+                handoff_hash=handoff_hash,
+            )
+            return event["state"]
+        if not state["attempt_id"]:
+            return self._run_control.append(
+                execution_id,
+                "accepted",
+                fencing_token=state["fencing_token"],
+                attempt_id=attempt_id or uuid.uuid4().hex,
+            )["state"]
+        return state
+
+    def _record_execution_usage(self, execution_id: str, ctx) -> None:
+        state = self._run_control.state(execution_id)
+        if state is None or state["status"] not in ("accepted", "running", "cancel_requested"):
+            return
+        cumulative = getattr(ctx, "cumulative_usage", {}) or {}
+        if not cumulative.get("calls"):
+            return
+        usage = {
+            "prompt_tokens": int(cumulative.get("prompt_tokens", 0)),
+            "completion_tokens": int(cumulative.get("completion_tokens", 0)),
+            "completeness": "partial",
+        }
+        self._run_control.append(
+            execution_id,
+            "usage",
+            fencing_token=state["fencing_token"],
+            attempt_id=state["attempt_id"],
+            usage=usage,
+        )
+
+    async def _checkpoint_execution_context(self, execution_id: str) -> int:
+        from .graph import AgentGraph
+        from .variable_manager import VariableManager
+
+        ctx = self._execution_contexts[execution_id]
+        graph_id = ctx.graph_id or ctx.metadata.get("graph_id", "")
+        rt = self._get_runtime()
+        rt.store = self.store
+        previous = getattr(rt, "kernel_checkpoints", None)
+        rt.kernel_checkpoints = None
+        if ctx.variables is None:
+            ctx.variables = VariableManager()
+        try:
+            await rt._save_checkpoint(ctx, AgentGraph(name=graph_id))
+        finally:
+            rt.kernel_checkpoints = previous
+        latest = self.store.load_latest_checkpoint(session_id=ctx.session_id, graph_id=graph_id)
+        if latest is None:
+            raise RuntimeError("cancel checkpoint was not persisted")
+        state = json.loads(latest.context_json)
+        control = self._run_control.state(execution_id)
+        state["control"] = {
+            "execution_id": execution_id,
+            "usage": control["usage"],
+            "checkpoint_required": True,
+        }
+        checkpoint_id = self.store.save_checkpoint(
+            graph_id=graph_id,
+            session_id=ctx.session_id,
+            node_id=ctx.current_node_id,
+            state=state,
+        )
+        logger.info(
+            "cancel checkpoint saved execution=%s session=%s checkpoint=%d",
+            execution_id,
+            ctx.session_id,
+            checkpoint_id,
+        )
+        return checkpoint_id
+
+    async def _cancel_execution(
+        self,
+        *,
+        execution_id: str,
+        task_id: str = "",
+        attempt_id: str = "",
+        fencing_token: int | None = None,
+        reason: str = "",
+    ) -> dict:
+        async with self._cancel_lock:
+            execution_id = self._active_execution_id(execution_id, task_id)
+            previous = self._cancel_results.get(execution_id, {})
+            if previous:
+                if attempt_id and attempt_id != previous.get("attempt_id", ""):
+                    return {"execution_id": execution_id, "status": "stale"}
+                if fencing_token is not None and fencing_token != previous.get("fencing_token"):
+                    return {"execution_id": execution_id, "status": "stale"}
+                return {**previous, "duplicate": True}
+            active = self._active_executions.get(execution_id)
+            state = self._run_control.state(execution_id)
+            if state is None:
+                if active is None:
+                    return {
+                        "execution_id": execution_id,
+                        "status": "not_found",
+                        "error": "execution not active (already finished or unknown)",
+                    }
+                state = self._ensure_run_control(
+                    execution_id, task_id=task_id, attempt_id=attempt_id
+                )
+            if execution_id not in self._active_executions:
+                return {"execution_id": execution_id, "status": "stale"}
+            if attempt_id and attempt_id != state["attempt_id"]:
+                return {"execution_id": execution_id, "status": "stale"}
+            if fencing_token is not None and fencing_token != state["fencing_token"]:
+                return {"execution_id": execution_id, "status": "stale"}
+            if state["status"] in ("completed", "failed", "canceled", "outcome_unknown"):
+                result = {
+                    "execution_id": execution_id,
+                    "attempt_id": state["attempt_id"],
+                    "fencing_token": state["fencing_token"],
+                    "status": state["status"],
+                    "cleanup_complete": not state["outstanding_resources"],
+                    "outstanding_resources": state["outstanding_resources"],
+                    "duplicate": True,
+                }
+                self._cancel_results[execution_id] = result
+                return dict(result)
+            if active is not None and active is asyncio.current_task():
+                return {"execution_id": execution_id, "status": "invalid"}
+            if state["status"] != "cancel_requested":
+                self._run_control.append(
+                    execution_id,
+                    "cancel_requested",
+                    fencing_token=state["fencing_token"],
+                    attempt_id=state["attempt_id"],
+                    reason=reason,
+                )
+            if active is not None and not active.done():
+                active.cancel(reason or "cancel requested")
+            checkpoint_id = 0
+            checkpoint_fn = self._execution_checkpoints.get(execution_id)
+            checkpoint_error = ""
+            if checkpoint_fn is not None:
+                try:
+                    result = checkpoint_fn()
+                    if hasattr(result, "__await__"):
+                        result = await result
+                    checkpoint_id = int(result or 0)
+                except Exception as exc:
+                    checkpoint_error = str(exc)
+                    logger.exception(
+                        "cancel checkpoint failed execution=%s", execution_id
+                    )
+            outstanding = []
+            if active is not None:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(active), timeout=self._cancel_drain_timeout
+                    )
+                except (asyncio.CancelledError, Exception):
+                    pass
+                if not active.done():
+                    outstanding.append("async_execution")
+            if checkpoint_error:
+                outstanding.append("checkpoint")
+            if checkpoint_id:
+                self._run_control.append(
+                    execution_id,
+                    "paused",
+                    fencing_token=state["fencing_token"],
+                    attempt_id=state["attempt_id"],
+                    checkpoint_ref=str(checkpoint_id),
+                    node_id=getattr(
+                        self._execution_contexts.get(execution_id), "current_node_id", ""
+                    ),
+                )
+            state = self._run_control.state(execution_id)
+            outcome = "outcome_unknown" if outstanding else "canceled"
+            final = self._run_control.append(
+                execution_id,
+                outcome,
+                fencing_token=state["fencing_token"],
+                attempt_id=state["attempt_id"],
+                outstanding_resources=outstanding,
+                reason="cancel drain timed out" if outstanding else reason,
+            )["state"]
+            result = {
+                "execution_id": execution_id,
+                "attempt_id": state["attempt_id"],
+                "fencing_token": state["fencing_token"],
+                "status": "cancel_timeout" if outstanding else "canceled",
+                "control_status": final["status"],
+                "cleanup_complete": not outstanding,
+                "outstanding_resources": outstanding,
+                "checkpoint_ref": final["checkpoint_ref"],
+                "usage": final["usage"],
+                "duplicate": False,
+            }
+            self._cancel_results[execution_id] = result
+            if task_id:
+                try:
+                    store = self._get_task_store()
+                    store.update_status(
+                        task_id,
+                        "canceled" if not outstanding else "running",
+                        last_result=result,
+                    )
+                except Exception as exc:
+                    logger.warning("cancel task writeback failed task=%s: %s", task_id, exc)
+            logger.info(
+                "active execution cancel execution=%s status=%s outstanding=%s",
+                execution_id,
+                result["status"],
+                outstanding,
+            )
+            return dict(result)
+
+    async def _cancel_task_execution(
+        self,
+        task_id: str,
+        *,
+        execution_id: str = "",
+        attempt_id: str = "",
+        fencing_token: int | None = None,
+        reason: str = "",
+    ) -> dict:
+        return await self._cancel_execution(
+            execution_id=execution_id,
+            task_id=task_id,
+            attempt_id=attempt_id,
+            fencing_token=fencing_token,
+            reason=reason,
+        )
+
     async def _handle_graph_cancel(self, params: dict) -> dict:
-        # M1-2: cancel execution. Call asyncio.Task.cancel() -> write cancelled evidence (on the CancelledError path).
-        execution_id = params.get("execution_id", "")
-        reason = params.get("reason", "")
+        # Terminal cancellation is reported only after owned execution cleanup drains.
+        execution_id = str(params.get("execution_id", "") or "")
         if not execution_id:
             return {"error": "execution_id is required"}
-        bg_task = self._active_executions.get(execution_id)
-        if bg_task is None:
-            return {
-                "execution_id": execution_id,
-                "status": "not_found",
-                "error": "execution not active (already finished or unknown)",
-            }
-        bg_task.cancel()
-        logger.info("graph.cancel %s (reason=%s)", execution_id, reason)
-        return {"execution_id": execution_id, "status": "cancelled", "reason": reason}
+        result = await self._cancel_execution(
+            execution_id=execution_id,
+            task_id=str(params.get("task_id", "") or ""),
+            attempt_id=str(params.get("attempt_id", "") or ""),
+            fencing_token=params.get("fencing_token"),
+            reason=str(params.get("reason", "") or ""),
+        )
+        if result.get("status") == "canceled":
+            result["control_status"] = "canceled"
+            result["status"] = "cancelled"
+        return result
 
     # ── M1-4: ResourceLease RPCs (§5.3) ──
 
@@ -3363,10 +3811,19 @@ class DaemonServer:
 
     async def _handle_resource_lease_release(self, params: dict) -> dict:
         rl = self._get_resource_lease()
+        lease = rl.get_lease(params.get("lease_id", ""))
         result = rl.lease_release(
             lease_id=params.get("lease_id", ""),
             reason=params.get("reason", ""),
         )
+        if params.get("revoke") and result.get("status") == "released" and lease:
+            result["cancellation"] = await self._cancel_task_execution(
+                str(lease.get("task_id", "") or ""),
+                execution_id=str(params.get("execution_id", "") or ""),
+                attempt_id=str(params.get("attempt_id", "") or ""),
+                fencing_token=params.get("fencing_token"),
+                reason=str(params.get("reason", "") or "lease_revoked"),
+            )
         # #319: if release promoted a queued lease, broadcast resource.lease_granted.
         promoted_id = result.get("promoted_lease", "")
         if promoted_id:
@@ -3414,8 +3871,6 @@ class DaemonServer:
         return {"status": "ok", "resource_id": params.get("resource_id", "")}
 
     async def _handle_graph_resume(self, params: dict) -> dict:
-        # Audit E-20: close the checkpoint read path. The old version only wrote, never read (write-only stage):
-        # resume_from_checkpoint existed but had no RPC exposure + a wrong signature causing TypeError.
         graph_id = params.get("graph_id", "")
         session_id = params.get("session_id", "")
         stream = bool(params.get("stream", False))
@@ -3424,24 +3879,148 @@ class DaemonServer:
         graph = self.store.load_graph(graph_id)
         if graph is None:
             raise ValueError(f"Graph not found: {graph_id}")
+        checkpoint = self.store.load_latest_checkpoint(graph_id=graph.name, session_id=session_id)
+        if checkpoint is None:
+            logger.warning(
+                "graph.resume has no checkpoint graph=%s session=%s", graph_id, session_id
+            )
+            return {
+                "graph_id": graph_id,
+                "session_id": session_id,
+                "events": [
+                    {
+                        "type": "error",
+                        "content": f"No checkpoint found for graph={graph.name} session={session_id}",
+                    }
+                ],
+                "status": "completed",
+            }
+        try:
+            state = json.loads(checkpoint.context_json or "{}")
+        except (TypeError, ValueError):
+            state = {}
+        control_state = state.get("active_control") or state.get("control") or {}
+        if control_state.get("recovery_outcome_unknown"):
+            logger.error(
+                "graph.resume refused unresolved external effect session=%s execution=%s",
+                session_id,
+                control_state.get("execution_id", ""),
+            )
+            return {
+                "graph_id": graph_id,
+                "session_id": session_id,
+                "execution_id": str(control_state.get("execution_id", "") or ""),
+                "events": [
+                    {
+                        "type": "error",
+                        "content": "outcome_unknown: checkpoint contains an unresolved external effect",
+                        "metadata": {"recovery_required": True},
+                    }
+                ],
+                "status": "outcome_unknown",
+                "control_status": "outcome_unknown",
+            }
+        execution_id = str(control_state.get("execution_id", "") or "")
+        control = self._run_control.state(execution_id) if execution_id else None
+        if control is None and execution_id:
+            control = self._ensure_run_control(
+                execution_id,
+                attempt_id=str(control_state.get("attempt_id", "") or ""),
+            )
         rt = self._get_runtime()
-        # Audit P0-12: the old key resume:{graph_id}:{session_id} let concurrent resumes of the same graph+session
-        # overwrite each other -> the same id(rt) collision as graph.execute. Switch to register_execution,
-        # with fallback id(current_task) unique per task.
+        rt.active_run_control = self._run_control
         exec_key, _unregister = self.register_execution("resume", f"{graph_id}:{session_id}")
         try:
+            if control is not None:
+                self._active_executions[execution_id] = asyncio.current_task()
+                if control["status"] in {
+                    "canceled",
+                    "paused",
+                    "outcome_unknown",
+                    "failed",
+                }:
+                    control = self._run_control.append(
+                        execution_id,
+                        "accepted",
+                        fencing_token=control["fencing_token"] + 1,
+                        attempt_id=uuid.uuid4().hex,
+                        unresolved_operations=control["unresolved_operations"],
+                    )["state"]
+                self._run_control.append(
+                    execution_id,
+                    "running",
+                    fencing_token=control["fencing_token"],
+                    attempt_id=control["attempt_id"],
+                )
+                logger.info(
+                    "graph.resume active execution=%s attempt=%s fencing=%d",
+                    execution_id,
+                    control["attempt_id"],
+                    control["fencing_token"],
+                )
+            original_resume = rt.resume_from_checkpoint
+
+            async def resume_with_identity(*args, **kwargs):
+                events = original_resume(*args, **kwargs)
+                try:
+                    first = await anext(events)
+                except StopAsyncIteration:
+                    return
+                if (
+                    control is not None
+                    and first.type.value == "checkpoint"
+                ):
+                    first.metadata.update(
+                        {
+                            "execution_id": execution_id,
+                            "attempt_id": control["attempt_id"],
+                            "fencing_token": control["fencing_token"],
+                        }
+                    )
+                yield first
+                async for event in events:
+                    yield event
+
             events = []
-            async for event in rt.resume_from_checkpoint(graph, session_id, stream=stream):
+            error = ""
+            async for event in resume_with_identity(graph, session_id, stream=stream):
                 ev_dict = event.to_dict() if hasattr(event, "to_dict") else {"type": str(event)}
                 events.append(ev_dict)
+                if ev_dict.get("type") == "error":
+                    error = str(ev_dict.get("content", ""))
+            if control is not None:
+                latest = self.store.load_latest_checkpoint(graph_id=graph.name, session_id=session_id)
+                resumed_state = (
+                    json.loads(latest.context_json or "{}") if latest is not None else {}
+                )
+                if resumed_state.get("active_control", {}).get(
+                    "recovery_outcome_unknown"
+                ) or "outcome_unknown" in error:
+                    status = "outcome_unknown"
+                else:
+                    status = "failed" if error else "completed"
+                self._record_control_terminal(execution_id, status, error=error)
+                control = self._run_control.state(execution_id)
+                logger.info(
+                    "graph.resume execution=%s terminal=%s error=%s",
+                    execution_id,
+                    status,
+                    error,
+                )
+            else:
+                status = "failed" if error else "completed"
             logger.info("graph.resume %s session=%s events=%d", graph_id, session_id, len(events))
             return {
                 "graph_id": graph_id,
                 "session_id": session_id,
+                "execution_id": execution_id,
                 "events": events,
-                "status": "completed",
+                "status": status,
+                "control_status": control["status"] if control is not None else "",
             }
         finally:
+            if execution_id:
+                self._active_executions.pop(execution_id, None)
             _unregister()
 
     def _extract_artifact_id(self, content: str) -> str:
@@ -4520,7 +5099,16 @@ class DaemonServer:
         except Exception as exc:
             logger.warning("budget.set write runtime default failed: %s", exc)
         logger.info("Token budget set: max_tokens=%d", max_tokens)
-        return budget.status()
+        result = budget.status()
+        if params.get("revoke"):
+            result["cancellation"] = await self._cancel_execution(
+                execution_id=str(params.get("execution_id", "") or ""),
+                task_id=str(params.get("task_id", "") or ""),
+                attempt_id=str(params.get("attempt_id", "") or ""),
+                fencing_token=params.get("fencing_token"),
+                reason=str(params.get("reason", "") or "budget_revoked"),
+            )
+        return result
 
     async def _handle_budget_status(self, params: dict) -> dict:
         if not hasattr(self, "_token_budget") or not self._token_budget:

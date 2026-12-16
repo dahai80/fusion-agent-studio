@@ -866,12 +866,13 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                     "false",
                 ):
                     try:
+                        from fusion_harness.provenance import EXFIL_CAPABLE
+
                         if self._trace_emitter is None:
                             # Kernel API is version-gated: the pin is
                             # >=0.35,<0.42 and TraceEmitter landed later, so a
                             # missing symbol degrades to no-op (logged once).
                             from fusion_harness import TraceEmitter
-                            from fusion_harness.provenance import EXFIL_CAPABLE
 
                             self._trace_emitter = TraceEmitter(
                                 root_dir=os.environ.get(
@@ -1117,6 +1118,9 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                 )
 
         current_node_id = graph.start_node_id
+        if ctx.metadata.pop("resume_from_checkpoint", False):
+            current_node_id = ctx.current_node_id or graph.start_node_id
+            logger.info("graph execution resumes at saved node=%s", current_node_id)
         ctx.current_node_id = current_node_id
 
         while current_node_id and not ctx.is_max_iterations_reached():
@@ -1128,6 +1132,16 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
 
             ctx.iteration_count += 1
             ctx.current_node_id = current_node_id
+            if node.type in {"tool", "llm"}:
+                visits = ctx.metadata.setdefault("tool_node_visits", {})
+                previous_visit = ctx.metadata.get("resume_tool_visit", {}).get(node.label)
+                visits[node.label] = (
+                    previous_visit
+                    if previous_visit is not None
+                    else ctx.iteration_count
+                )
+                ctx.metadata.pop("resume_tool_visit", None)
+                logger.info("tool visit bound node=%s visit=%s", node.label, visits[node.label])
 
             if self.debugger:
                 await self.debugger.check_pause(current_node_id, ctx.variables.to_dict())

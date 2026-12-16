@@ -78,7 +78,6 @@ def _hit_graph(timeout_seconds=10) -> AgentGraph:
 def _studio_home(tmp_path, monkeypatch):
     monkeypatch.setenv("FUSION_AGENT_STUDIO_HOME", str(tmp_path / "home"))
     yield
-    monkeypatch.delenv("FUSION_AGENT_STUDIO_HOME", raising=False)
 
 
 async def test_roundtrip_via_rpc_surface_unchanged():

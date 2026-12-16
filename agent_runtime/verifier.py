@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 import uuid
@@ -65,12 +64,20 @@ class VerificationResult:
     max_attempts: int = 3
     verified_at: float = 0.0
     metadata: dict = field(default_factory=dict)
+    judgment: str = "inconclusive"
+    confidence: float = 0.0
+    deployment_authorized: bool = False
 
     def __post_init__(self):
         if not self.id:
             self.id = f"verify_{uuid.uuid4().hex[:8]}"
         if not self.verified_at:
             self.verified_at = time.time()
+        self.deployment_authorized = False
+        if self.judgment not in ("advisory_pass", "advisory_fail", "inconclusive"):
+            self.judgment = "inconclusive"
+        elif self.judgment == "inconclusive":
+            self.judgment = "advisory_pass" if self.passed else "advisory_fail"
 
     def to_dict(self) -> dict:
         return {
@@ -83,6 +90,9 @@ class VerificationResult:
             "max_attempts": self.max_attempts,
             "verified_at": self.verified_at,
             "metadata": self.metadata,
+            "judgment": self.judgment,
+            "confidence": self.confidence,
+            "deployment_authorized": False,
         }
 
     @classmethod
@@ -97,6 +107,9 @@ class VerificationResult:
             max_attempts=data.get("max_attempts", 3),
             verified_at=data.get("verified_at", 0.0),
             metadata=data.get("metadata", {}),
+            judgment=data.get("judgment", "inconclusive"),
+            confidence=data.get("confidence", 0.0),
+            deployment_authorized=False,
         )
 
 
@@ -114,48 +127,29 @@ class VerificationEngine:
         context: str = "",
         max_attempts: int | None = None,
     ) -> VerificationResult:
-        attempts = max_attempts or self.max_attempts
-        logger.info("Starting verification: task=%s, max_attempts=%d", task[:60], attempts)
-
-        result = None
-        for attempt in range(1, attempts + 1):
-            prompt = VERIFY_PROMPT.format(
-                task=task,
-                output=output,
-                criteria=criteria or "Output should correctly and completely address the task",
-                context=context,
-            )
-
-            result = await self._call_llm(prompt, attempt, attempts)
-            if result is None:
-                logger.warning("Verification attempt %d returned None", attempt)
-                continue
-
-            logger.info(
-                "Verification attempt %d: passed=%s score=%.2f issues=%d",
-                attempt,
-                result.passed,
-                result.score,
-                len(result.issues),
-            )
-
-            if result.passed:
-                return result
-
-            output = f"{output}\n\n[Previous issues: {json.dumps(result.issues)}. Suggestion: {result.suggestion}]"
-
+        logger.info("Starting single-pass advisory verification: task=%s", task[:60])
+        prompt = VERIFY_PROMPT.format(
+            task=task,
+            output=output,
+            criteria=criteria or "Output should correctly and completely address the task",
+            context=context,
+        )
+        result = await self._call_llm(prompt, 1, 1)
         if result is None:
             return VerificationResult(
                 passed=False,
                 score=0.0,
-                issues=["All verification attempts failed to produce valid output"],
-                attempt=attempts,
-                max_attempts=attempts,
+                issues=["Verification did not produce a valid advisory judgment"],
+                attempt=1,
+                max_attempts=1,
+                judgment="inconclusive",
             )
-        result.passed = False
-        result.attempt = attempts
-        result.max_attempts = attempts
-        logger.warning("Verification failed after %d attempts", attempts)
+        logger.info(
+            "Advisory verification: judgment=%s score=%.2f issues=%d",
+            result.judgment,
+            result.score,
+            len(result.issues),
+        )
         return result
 
     async def re_verify(
@@ -230,6 +224,8 @@ class VerificationEngine:
                 suggestion=data.get("suggestion", ""),
                 attempt=attempt,
                 max_attempts=max_attempts,
+                judgment="advisory_pass" if data.get("passed", False) else "advisory_fail",
+                confidence=float(data.get("confidence", data.get("score", 0.0))),
                 metadata={"raw_response": content[:500]},
             )
         except ValueError as e:

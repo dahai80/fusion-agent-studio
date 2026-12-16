@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -177,6 +178,7 @@ class AgentStore:
             self._migration_v3_resource_leases,
             self._migration_v4_graph_versions,
             self._migration_v5_tool_interventions,
+            self._migration_v6_correction_episodes,
         ]
         current = conn.execute("PRAGMA user_version").fetchone()[0]
         for idx, migrate in enumerate(migrations, start=1):
@@ -226,6 +228,261 @@ class AgentStore:
             CREATE INDEX IF NOT EXISTS idx_interventions_status
                 ON tool_interventions(status, created_at DESC);
         """)
+
+    def _migration_v6_correction_episodes(self, conn) -> None:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS correction_episodes (
+                episode_id TEXT PRIMARY KEY,
+                task TEXT NOT NULL,
+                original_hash TEXT NOT NULL,
+                original_json TEXT NOT NULL,
+                config_json TEXT NOT NULL,
+                lease_status TEXT NOT NULL DEFAULT 'active',
+                outcome TEXT NOT NULL DEFAULT 'inconclusive',
+                stop_reason TEXT NOT NULL DEFAULT '',
+                evidence_delta_json TEXT NOT NULL DEFAULT '{}',
+                first_pass_usage_json TEXT NOT NULL,
+                cumulative_usage_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS correction_attempts (
+                episode_id TEXT NOT NULL,
+                attempt_id TEXT NOT NULL,
+                ordinal INTEGER NOT NULL,
+                candidate_hash TEXT NOT NULL,
+                status TEXT NOT NULL,
+                attempt_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                PRIMARY KEY (episode_id, attempt_id),
+                UNIQUE (episode_id, ordinal)
+            );
+            CREATE INDEX IF NOT EXISTS idx_correction_attempts_episode
+                ON correction_attempts(episode_id, ordinal);
+        """)
+
+    def create_correction_episode(
+        self,
+        episode_id: str,
+        task: str,
+        original: dict,
+        config: dict,
+        first_pass_usage: dict,
+    ) -> None:
+        now = time.time()
+        with self._cursor() as conn:
+            conn.execute(
+                """INSERT INTO correction_episodes
+                       (episode_id, task, original_hash, original_json, config_json,
+                        first_pass_usage_json, cumulative_usage_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    episode_id,
+                    task,
+                    original["candidate_hash"],
+                    json.dumps(original, sort_keys=True),
+                    json.dumps(config, sort_keys=True),
+                    json.dumps(first_pass_usage, sort_keys=True),
+                    json.dumps(first_pass_usage, sort_keys=True),
+                    now,
+                    now,
+                ),
+            )
+        logger.info("correction episode created id=%s original=%s", episode_id, original["candidate_hash"])
+
+    def append_correction_attempt(self, episode_id: str, attempt: dict) -> None:
+        attempt_id = attempt.get("attempt_id") or f"{episode_id}:attempt:{uuid.uuid4().hex}"
+        with self._cursor() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM correction_attempts WHERE episode_id=?",
+                (episode_id,),
+            ).fetchone()
+            ordinal = row[0]
+            now = time.time()
+            conn.execute(
+                """INSERT INTO correction_attempts
+                       (episode_id, attempt_id, ordinal, candidate_hash, status,
+                        attempt_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    episode_id,
+                    attempt_id,
+                    ordinal,
+                    attempt.get("candidate_hash", ""),
+                    attempt.get("status", "in_flight"),
+                    json.dumps(attempt, sort_keys=True),
+                    now,
+                    now,
+                ),
+            )
+        logger.info("correction attempt appended episode=%s attempt=%s", episode_id, attempt_id)
+
+    def update_correction_attempt(self, episode_id: str, attempt_id: str, attempt: dict) -> None:
+        with self._cursor() as conn:
+            current = conn.execute(
+                """SELECT candidate_hash, attempt_json FROM correction_attempts
+                   WHERE episode_id=? AND attempt_id=?""",
+                (episode_id, attempt_id),
+            ).fetchone()
+            if current is None:
+                raise KeyError(attempt_id)
+            previous = json.loads(current[1])
+            new_hash = attempt.get("candidate_hash", current[0])
+            if attempt.get("attempt_id") != attempt_id or (
+                current[0] and new_hash != current[0]
+            ):
+                raise ValueError("correction attempt identity is immutable")
+            if new_hash and new_hash != current[0] and previous.get("outcome") != "inconclusive":
+                raise ValueError("correction attempt candidate is immutable after completion")
+            if attempt.get("outcome") == "improved" and not attempt.get("evidence"):
+                raise ValueError("improved attempt requires evidence")
+            previous_outcome = previous.get("outcome", "inconclusive")
+            new_outcome = attempt.get("outcome", previous_outcome)
+            if previous_outcome != "inconclusive" and (
+                new_outcome != previous_outcome
+                or attempt.get("stop_reason") != previous.get("stop_reason")
+            ):
+                raise ValueError("terminal correction attempt outcome is immutable")
+            conn.execute(
+                """UPDATE correction_attempts SET candidate_hash=?, status=?, attempt_json=?, updated_at=?
+                   WHERE episode_id=? AND attempt_id=?""",
+                (
+                    new_hash,
+                    attempt.get("status", attempt.get("outcome", "completed")),
+                    json.dumps(attempt, sort_keys=True),
+                    time.time(),
+                    episode_id,
+                    attempt_id,
+                ),
+            )
+
+    def finish_correction_episode(
+        self,
+        episode_id: str,
+        outcome: str,
+        stop_reason: str,
+        evidence_delta: dict,
+        cumulative_usage: dict,
+    ) -> None:
+        with self._cursor() as conn:
+            current = conn.execute(
+                """SELECT lease_status, cumulative_usage_json, outcome
+                   FROM correction_episodes WHERE episode_id=?""",
+                (episode_id,),
+            ).fetchone()
+            if current is None:
+                raise KeyError(episode_id)
+            if current[2] != "inconclusive":
+                logger.warning(
+                    "correction terminal rewrite rejected episode=%s outcome=%s",
+                    episode_id,
+                    current[2],
+                )
+                return
+            if current[0] == "revoked":
+                outcome = "stopped"
+                stop_reason = "lease_revoked"
+            previous = json.loads(current[1])
+            usage = dict(previous)
+            usage["tokens"] = previous.get("tokens", 0) + cumulative_usage.get("tokens", 0)
+            usage["turns"] = previous.get("turns", 0) + cumulative_usage.get("turns", 0)
+            usage["elapsed_ms"] = max(
+                previous.get("elapsed_ms", 0),
+                cumulative_usage.get("elapsed_ms", 0),
+            )
+            conn.execute(
+                """UPDATE correction_episodes SET outcome=?, stop_reason=?, evidence_delta_json=?,
+                       cumulative_usage_json=?, updated_at=? WHERE episode_id=?""",
+                (
+                    outcome,
+                    stop_reason,
+                    json.dumps(evidence_delta, sort_keys=True),
+                    json.dumps(usage, sort_keys=True),
+                    time.time(),
+                    episode_id,
+                ),
+            )
+
+    def get_correction_episode(self, episode_id: str) -> dict | None:
+        with self._cursor() as conn:
+            row = conn.execute(
+                "SELECT * FROM correction_episodes WHERE episode_id=?", (episode_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            attempts = conn.execute(
+                "SELECT attempt_json FROM correction_attempts WHERE episode_id=? ORDER BY ordinal",
+                (episode_id,),
+            ).fetchall()
+        result = dict(row)
+        for key in (
+            "original_json",
+            "config_json",
+            "evidence_delta_json",
+            "first_pass_usage_json",
+            "cumulative_usage_json",
+        ):
+            result[key.removesuffix("_json")] = json.loads(result.pop(key))
+        result["original"] = result.pop("original")
+        result["attempts"] = [json.loads(item[0]) for item in attempts]
+        result["first_pass_eligible"] = False
+        result["deployment_authorized"] = False
+        return result
+
+    def revoke_correction_episode(self, episode_id: str) -> bool:
+        with self._cursor() as conn:
+            changed = conn.execute(
+                """UPDATE correction_episodes SET lease_status='revoked',
+                       outcome=CASE WHEN outcome='inconclusive' THEN 'stopped' ELSE outcome END,
+                       stop_reason=CASE WHEN outcome='inconclusive' THEN 'lease_revoked'
+                                        ELSE stop_reason END,
+                       updated_at=? WHERE episode_id=? AND lease_status='active'""",
+                (time.time(), episode_id),
+            ).rowcount
+        logger.warning("correction lease revoked episode=%s", episode_id)
+        return bool(changed)
+
+    def correction_lease_active(self, episode_id: str) -> bool:
+        with self._cursor() as conn:
+            row = conn.execute(
+                "SELECT lease_status FROM correction_episodes WHERE episode_id=?", (episode_id,)
+            ).fetchone()
+        return row is not None and row[0] == "active"
+
+    def reconcile_correction_episodes(self) -> int:
+        with self._cursor() as conn:
+            rows = conn.execute(
+                "SELECT episode_id FROM correction_episodes WHERE outcome='inconclusive'"
+            ).fetchall()
+            for row in rows:
+                now = time.time()
+                stop_reason = "restart_requires_side_effect_reconciliation"
+                conn.execute(
+                    """UPDATE correction_episodes SET outcome='stopped',
+                           stop_reason=?, updated_at=? WHERE episode_id=?""",
+                    (stop_reason, now, row[0]),
+                )
+                attempts = conn.execute(
+                    """SELECT attempt_id, attempt_json FROM correction_attempts
+                       WHERE episode_id=? AND status='in_flight'""",
+                    (row[0],),
+                ).fetchall()
+                for attempt in attempts:
+                    payload = json.loads(attempt[1])
+                    payload.update(
+                        status="stopped",
+                        outcome="stopped",
+                        stop_reason=stop_reason,
+                        finished_at=payload.get("finished_at") or now,
+                    )
+                    conn.execute(
+                        """UPDATE correction_attempts SET status='stopped', attempt_json=?,
+                               updated_at=? WHERE episode_id=? AND attempt_id=?""",
+                        (json.dumps(payload, sort_keys=True), now, row[0], attempt[0]),
+                    )
+        logger.info("correction episodes reconciled after restart count=%d", len(rows))
+        return len(rows)
 
     # ── #685 ToolIntervention persistence ──
 

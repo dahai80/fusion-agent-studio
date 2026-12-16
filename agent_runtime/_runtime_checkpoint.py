@@ -50,6 +50,19 @@ class _CheckpointMixin:
             # twice / command run twice). Now recorded explicitly and resume
             # uses it to mark and skip.
             pending = self._extract_pending_tool_calls(ctx.messages)
+            effect_receipts = {}
+            control = getattr(self, "active_run_control", None)
+            execution_id = str(ctx.metadata.get("execution_id", "") or "")
+            if control is not None and execution_id:
+                control_state = control.state(execution_id)
+                if control_state is not None:
+                    effect_receipts = {
+                        effect["operation_key"]: {
+                            "effect_hash": effect["effect_hash"],
+                            "result": effect["result"],
+                        }
+                        for effect in control_state["external_effects"]
+                    }
             self.store.save_checkpoint(
                 graph_id=graph.name,
                 session_id=ctx.session_id,
@@ -57,9 +70,17 @@ class _CheckpointMixin:
                 state={
                     "messages": ctx.messages,
                     "iteration_count": ctx.iteration_count,
+                    "tool_node_visits": ctx.metadata.get("tool_node_visits", {}),
+                    "resume_tool_visit": ctx.metadata.get("resume_tool_visit", {}),
                     "variables": ctx.variables.to_dict(),
                     "tool_call_chain_count": ctx.tool_call_chain_count,
                     "pending_tool_calls": pending,
+                    "effect_receipts": effect_receipts,
+                    "active_control": {
+                        key: ctx.metadata[key]
+                        for key in ("execution_id", "attempt_id", "fencing_token")
+                        if key in ctx.metadata
+                    },
                 },
             )
             # #675: mirror the checkpoint into the kernel CheckpointStore
@@ -183,7 +204,36 @@ class _CheckpointMixin:
             state = {}
         ctx.messages = state.get("messages", [])
         ctx.iteration_count = state.get("iteration_count", 0)
+        ctx.metadata["tool_node_visits"] = state.get("tool_node_visits", {})
         ctx.current_node_id = checkpoint.current_node_id or graph.start_node_id
+        ctx.metadata["resume_from_checkpoint"] = True
+        if ctx.current_node_id in ctx.metadata["tool_node_visits"]:
+            ctx.metadata["resume_tool_visit"] = {
+                ctx.current_node_id: ctx.metadata["tool_node_visits"][ctx.current_node_id]
+            }
+        control_state = state.get("active_control") or state.get("control") or {}
+        for key in (
+            "execution_id",
+            "attempt_id",
+            "fencing_token",
+            "recovery_outcome_unknown",
+        ):
+            if key in control_state:
+                ctx.metadata[key] = control_state[key]
+        receipts = state.get("effect_receipts", {})
+        if receipts and hasattr(self, "active_run_control"):
+            for operation_key, receipt in receipts.items():
+                try:
+                    self.active_run_control.restore_effect_receipt(
+                        control_state["execution_id"],
+                        operation_key=operation_key,
+                        effect_hash=receipt["effect_hash"],
+                        result=receipt["result"],
+                        fencing_token=int(control_state["fencing_token"]),
+                        attempt_id=str(control_state["attempt_id"]),
+                    )
+                except Exception as exc:
+                    logger.warning("effect receipt restore failed operation=%s: %s", operation_key, exc)
         ctx.tool_call_chain_count = state.get("tool_call_chain_count", 0)
         # Audit P1-20/E-20: resume detects pending tool_calls and marks
         # metadata so tool nodes skip re-sending (avoiding duplicate side

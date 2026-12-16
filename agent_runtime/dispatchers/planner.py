@@ -26,6 +26,9 @@ class PlannerDispatcher(SubDispatcher):
             "planner.list_plans": self._handle_planner_list_plans,
             "planner.cancel_plan": self._handle_planner_cancel_plan,
             "verify.verify": self._handle_verify_verify,
+            "verify.correct": self._handle_verify_correct,
+            "verify.episode": self._handle_verify_episode,
+            "verify.revoke": self._handle_verify_revoke,
             "verify.adversarial_verify": self._handle_verify_adversarial_verify,
             "review.triage": self._handle_review_triage,
         }
@@ -207,17 +210,83 @@ class PlannerDispatcher(SubDispatcher):
         output = params.get("output", "")
         criteria = params.get("criteria", "")
         context = params.get("context", "")
-        max_attempts = params.get("max_attempts", 3)
         gateway = self._daemon._gateway
-        engine = VerificationEngine(gateway=gateway, max_attempts=max_attempts)
+        engine = VerificationEngine(gateway=gateway, max_attempts=1)
         result = await engine.verify(
             task=task,
             output=output,
             criteria=criteria,
             context=context,
-            max_attempts=max_attempts,
+            max_attempts=1,
         )
         return result.to_dict()
+
+    async def _handle_verify_correct(self, params: dict) -> dict:
+        from ..correction_adapters import GraphCandidateAdapter, ToolGateAdapter
+        from ..evidence_correction import EvidenceCorrectionEngine, GateEvidence
+        from ..graph import AgentGraph
+        from ..verifier import VerificationEngine
+
+        try:
+            graph_data = params.get("graph")
+            if not isinstance(graph_data, dict):
+                raise ValueError("graph object required")
+            graph = AgentGraph.from_dict(graph_data)
+            raw_evidence = params.get("original_evidence")
+            if not isinstance(raw_evidence, list) or not raw_evidence:
+                raise ValueError("original_evidence must be a non-empty list")
+            original_evidence = [GateEvidence(**item) for item in raw_evidence]
+            gates = params.get("gates")
+            if not isinstance(gates, dict) or not gates:
+                raise ValueError("gates object required")
+            runtime = self._daemon._get_runtime()
+            engine = EvidenceCorrectionEngine(store=self._daemon.store)
+            result = await engine.run(
+                task=str(params.get("task", "")),
+                original_candidate=str(params.get("original_candidate", "")),
+                original_evidence=original_evidence,
+                candidate_adapter=GraphCandidateAdapter(runtime, graph),
+                gate_adapter=ToolGateAdapter(runtime, gates),
+                judge=(
+                    VerificationEngine(gateway=self._daemon._gateway, max_attempts=1)
+                    if params.get("advisory_judge") is True
+                    else None
+                ),
+                required_gates=list(params.get("required_gates") or gates.keys()),
+                decisive_gates=list(params.get("decisive_gates") or []),
+                max_attempts=int(params.get("max_attempts", 2)),
+                max_tokens=int(params.get("max_tokens", 8000)),
+                max_turns=int(params.get("max_turns", 8)),
+                max_seconds=float(params.get("max_seconds", 120.0)),
+                versions=dict(params.get("versions") or {}),
+                trigger=dict(params["trigger"]) if params.get("trigger") is not None else None,
+                original_usage=dict(params.get("original_usage") or {}),
+            )
+            logger.info(
+                "verify.correct episode=%s outcome=%s reason=%s",
+                result.episode_id,
+                result.outcome,
+                result.stop_reason,
+            )
+            return result.to_dict()
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.warning("verify.correct rejected request: %s", exc)
+            return {"status": "error", "message": str(exc), "deployment_authorized": False}
+
+    async def _handle_verify_episode(self, params: dict) -> dict:
+        episode_id = str(params.get("episode_id", ""))
+        episode = self._daemon.store.get_correction_episode(episode_id)
+        if episode is None:
+            return {"status": "error", "message": f"Correction episode not found: {episode_id}"}
+        return {"episode": episode}
+
+    async def _handle_verify_revoke(self, params: dict) -> dict:
+        episode_id = str(params.get("episode_id", ""))
+        if not episode_id:
+            return {"status": "error", "message": "episode_id required"}
+        revoked = self._daemon.store.revoke_correction_episode(episode_id)
+        logger.warning("verify.revoke episode=%s revoked=%s", episode_id, revoked)
+        return {"episode_id": episode_id, "revoked": revoked}
 
     # ── RAG handlers ──
 
