@@ -3,10 +3,10 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field
+from fusion_contracts import VlmSlideAssessment
 
 logger = logging.getLogger(__name__)
 
@@ -94,20 +94,6 @@ VISUAL_QA_SCHEMA: dict[str, Any] = {
         "density_balance": {"type": "number", "minimum": 1.0, "maximum": 5.0},
     },
 }
-
-
-class VlmSlideAssessment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    slide_id: str = Field(min_length=2, max_length=64)
-    critical_defects: list[
-        Literal["text_truncated", "element_occluded", "unreadable_contrast"]
-    ] = Field(default_factory=list)
-    actionable_fixes: list[str] = Field(default_factory=list, max_length=3)
-    readability: float = Field(ge=1.0, le=5.0)
-    hierarchy: float = Field(ge=1.0, le=5.0)
-    alignment: float = Field(ge=1.0, le=5.0)
-    density_balance: float = Field(ge=1.0, le=5.0)
 
 
 class VlmClientPort(Protocol):

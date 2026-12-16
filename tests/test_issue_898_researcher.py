@@ -1,10 +1,21 @@
 import pytest
+from fusion_contracts import (
+    LockedSource as CanonicalLockedSource,
+)
+from fusion_contracts import (
+    RawSearchHit as CanonicalRawSearchHit,
+)
 
 from agent_runtime.researcher import (
     LockedSource,
     RawSearchHit,
     ResearcherAgent,
 )
+
+
+def test_researcher_wire_models_are_canonical():
+    assert RawSearchHit is CanonicalRawSearchHit
+    assert LockedSource is CanonicalLockedSource
 
 
 class _FakeSearch:

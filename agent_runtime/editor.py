@@ -3,9 +3,33 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from fusion_contracts import (
+    DeckAST as DeckAST,
+)
+from fusion_contracts import (
+    DeleteSlideOp as DeleteSlideOp,
+)
+from fusion_contracts import (
+    InsertAfterOp as InsertAfterOp,
+)
+from fusion_contracts import (
+    PatchOperation as PatchOperation,
+)
+from fusion_contracts import (
+    PatchOperationList as PatchOperationList,
+)
+from fusion_contracts import (
+    ReorderSlidesOp as ReorderSlidesOp,
+)
+from fusion_contracts import (
+    ReplaceSlideOp as ReplaceSlideOp,
+)
+from fusion_contracts import (
+    SlideNode as SlideNode,
+)
+from pydantic import TypeAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -22,60 +46,8 @@ LAYOUT_ENUM = (
 )
 
 
-class SlideNode(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    slide_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{2,48}$")
-    layout: str
-    kicker: str = ""
-    title: str = ""
-    takeaway: str = ""
-    body: dict[str, Any] = Field(default_factory=dict)
-    citations: list[dict[str, Any]] = Field(default_factory=list)
-    speaker_notes: str = ""
-
-
-class DeckAST(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    schema_version: str = "1.0"
-    meta: dict[str, Any]
-    theme: dict[str, Any]
-    slides: list[SlideNode]
-
-
-class ReplaceSlideOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["replace_slide"]
-    slide_id: str
-    slide: SlideNode
-
-
-class InsertAfterOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["insert_after"]
-    target_slide_id: str
-    slide: SlideNode
-
-
-class DeleteSlideOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["delete_slide"]
-    slide_id: str
-
-
-class ReorderSlidesOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["reorder_slides"]
-    slide_ids: list[str]
-
-
-PatchOperation = ReplaceSlideOp | InsertAfterOp | DeleteSlideOp | ReorderSlidesOp
-PATCH_OPS_ADAPTER = TypeAdapter(list[PatchOperation])
+PATCH_OP_ADAPTER = TypeAdapter(PatchOperation)
+PATCH_OPS_ADAPTER = TypeAdapter(PatchOperationList)
 SLIDE_LIST_ADAPTER = TypeAdapter(list[SlideNode])
 
 SKELETON_SYSTEM_PROMPT = """You are Editor-SkeletonPlanner, an information architect for executive technical insight decks.
@@ -411,7 +383,7 @@ class EditorAgent:
             temperature=0.1,
         )
 
-        ops = PATCH_OPS_ADAPTER.validate_python(raw.get("operations", []))
+        ops = PATCH_OPS_ADAPTER.validate_python(raw.get("operations", [])).root
         safe_ops = self._filter_blast_radius(ops, dirty_set)
         dropped = len(ops) - len(safe_ops)
         if dropped:
