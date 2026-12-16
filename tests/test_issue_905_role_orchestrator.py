@@ -219,3 +219,78 @@ async def test_non_dict_payload_rejected():
         await orch.run_role(
             executor=_BadExec(), role="product", order_id="o1", operation_key="k", execution_id="e1"
         )
+
+
+@pytest.mark.asyncio
+async def test_persist_restore_round_trip(tmp_path):
+    from agent_runtime.persistence import AgentStore
+
+    store = AgentStore(str(tmp_path / "store.db"))
+    orch = RoleOrchestrator()
+    ex = _FakeExecutor(_payloads())
+    for role in ("product", "architect", "dev", "qa"):
+        await orch.run_role(
+            executor=ex, role=role, order_id="o1", operation_key="k", execution_id="e1"
+        )
+    await orch.run_role(
+        executor=ex, role="deploy", order_id="o1", operation_key="k", execution_id="e1",
+        gate_ids=["g1"],
+    )
+    row_id = orch.persist(store, session_id="sess1")
+    assert row_id > 0
+
+    restored = RoleOrchestrator.restore(store, session_id="sess1")
+    assert restored.get_sealed("product") is not None
+    assert restored.get_sealed("deploy") is not None
+    assert restored.get_sealed("deploy").candidate_hash == orch.get_sealed("deploy").candidate_hash
+    assert restored.get_sealed("product").sealed == orch.get_sealed("product").sealed
+
+
+@pytest.mark.asyncio
+async def test_restore_no_snapshot_yields_empty():
+    from agent_runtime.persistence import AgentStore
+
+    store = AgentStore(":memory:")
+    restored = RoleOrchestrator.restore(store, session_id="nonexistent")
+    assert restored.get_sealed("product") is None
+    snap = restored.snapshot()
+    assert snap["sealed"] == {}
+
+
+@pytest.mark.asyncio
+async def test_restore_schema_mismatch_returns_empty():
+    from agent_runtime.persistence import AgentStore
+
+    store = AgentStore(":memory:")
+    store.save_checkpoint(
+        graph_id="five-role",
+        session_id="sess2",
+        node_id="role_orchestrator",
+        state={"schema_version": "old.v0", "sealed": {}},
+    )
+    restored = RoleOrchestrator.restore(store, session_id="sess2")
+    assert restored.get_sealed("product") is None
+
+
+@pytest.mark.asyncio
+async def test_restored_orchestrator_rejects_same_key_different_payload(tmp_path):
+    from agent_runtime.persistence import AgentStore
+
+    store = AgentStore(str(tmp_path / "store.db"))
+    orch = RoleOrchestrator()
+    ex = _FakeExecutor(_payloads())
+    await orch.run_role(
+        executor=ex, role="product", order_id="o1", operation_key="k", execution_id="e1"
+    )
+    orch.persist(store, session_id="sess3")
+
+    restored = RoleOrchestrator.restore(store, session_id="sess3")
+    payloads = _payloads()
+    payloads["product"]["title"] = "DIFFERENT"
+    ex2 = _FakeExecutor(payloads)
+    with pytest.raises(HandoffValidationError) as exc:
+        await restored.run_role(
+            executor=ex2, role="product", order_id="o1", operation_key="k", execution_id="e2",
+            attempt_index=1,
+        )
+    assert "duplicate operation_key" in str(exc.value)

@@ -324,3 +324,60 @@ class RoleOrchestrator:
             },
             "keyed_attempts": {f"{k[0]}:{k[1]}": v for k, v in self._keyed_attempts.items()},
         }
+
+    def persist(self, store, *, session_id: str, graph_id: str = "five-role") -> int:
+        """Write snapshot into AgentStore checkpoint table. PR-B (#905):
+        restart replay must produce identical decisions; the persisted
+        snapshot is the source of truth for restore()."""
+        snapshot = self.snapshot()
+        snapshot["session_id"] = session_id
+        return store.save_checkpoint(
+            graph_id=graph_id,
+            session_id=session_id,
+            node_id="role_orchestrator",
+            state=snapshot,
+        )
+
+    @classmethod
+    def restore(cls, store, *, session_id: str, graph_id: str = "five-role", **init_kwargs) -> "RoleOrchestrator":
+        """Restore from latest persisted snapshot. Decisions replay
+        identically because sealed artifacts and keyed_attempts are
+        rehydrated; candidate_revision stays monotonic."""
+        cp = store.load_latest_checkpoint(session_id=session_id, graph_id=graph_id)
+        orch = cls(**init_kwargs)
+        if cp is None:
+            logger.info("role orchestrator restore: no snapshot for session=%s", session_id)
+            return orch
+        state = cp.context_json if hasattr(cp, "context_json") else ""
+        if isinstance(state, str):
+            import json
+
+            state = json.loads(state) if state else {}
+        if state.get("schema_version") != HANDOFF_SCHEMA_VERSION:
+            logger.warning(
+                "role orchestrator restore: schema mismatch %s vs %s",
+                state.get("schema_version"),
+                HANDOFF_SCHEMA_VERSION,
+            )
+            return orch
+        for role, a in (state.get("sealed") or {}).items():
+            orch._sealed_by_role[role] = RoleAttempt(
+                role=role,
+                attempt_id=a["attempt_id"],
+                attempt_index=a["attempt_index"],
+                candidate_revision=a["candidate_revision"],
+                candidate_hash=a["candidate_hash"],
+                sealed=a["sealed"],
+                upstream_ref=a.get("upstream_ref"),
+            )
+        for k, v in (state.get("keyed_attempts") or {}).items():
+            # stored format "role:order_id:operation_key" — split at last ":"
+            role_order, _, op_key = k.rpartition(":")
+            if role_order and op_key:
+                orch._keyed_attempts[(role_order, op_key)] = v
+        logger.info(
+            "role orchestrator restored session=%s roles=%d",
+            session_id,
+            len(orch._sealed_by_role),
+        )
+        return orch
