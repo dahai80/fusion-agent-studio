@@ -131,6 +131,11 @@ def _parse_object_json(content: Any) -> dict[str, Any]:
     if not isinstance(content, str):
         raise RoleValidationError("MODEL_OUTPUT_INVALID", "Model output must be a JSON object")
     text = content.strip()
+    # Qwen3-class models emit reasoning blocks even under a strict JSON
+    # response_format; strip them before the fenced-object extraction.
+    text = re.sub(
+        r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE
+    ).strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL | re.IGNORECASE)
     if fenced:
         text = fenced.group(1)
