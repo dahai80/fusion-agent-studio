@@ -673,8 +673,27 @@ class InfraDispatcher(SubDispatcher):
     async def _handle_task_cancel(self, params: dict) -> dict:
         store = self._daemon._get_task_store()
         task_id = params.get("task_id", "")
+        cancellation = None
+        execution_id = self._daemon._active_execution_id("", task_id)
+        if execution_id:
+            cancellation = await self._daemon._cancel_task_execution(
+                task_id,
+                execution_id=execution_id,
+                attempt_id=str(params.get("attempt_id", "") or ""),
+                fencing_token=params.get("fencing_token"),
+                reason=str(params.get("reason", "") or ""),
+            )
+            if cancellation["status"] == "stale":
+                return {"status": "error", "message": "stale task cancellation", "cancellation": cancellation}
+            if cancellation["status"] == "cancel_timeout":
+                return {
+                    "status": "cancel_timeout",
+                    "message": "task cancellation is awaiting resource cleanup",
+                    "cancellation": cancellation,
+                    "task": store.get(task_id).to_dict() if store.get(task_id) else None,
+                }
         ok = store.cancel(task_id)
-        if not ok:
+        if not ok and cancellation is None:
             return {"status": "error", "message": f"Task not cancelable: {task_id}"}
         task = store.get(task_id)
         # Unregister the linked cron job too.
@@ -685,7 +704,10 @@ class InfraDispatcher(SubDispatcher):
                 logger.info("task %s canceled, unregistered cron job %s", task_id, task.cron_job_id)
             except Exception as exc:
                 logger.warning("task %s cron unregister failed: %s", task_id, exc)
-        return {"status": "ok", "task": task.to_dict() if task else None}
+        result = {"status": "ok", "task": task.to_dict() if task else None}
+        if cancellation is not None:
+            result["cancellation"] = cancellation
+        return result
 
     async def _handle_task_rerun(self, params: dict) -> dict:
         store = self._daemon._get_task_store()

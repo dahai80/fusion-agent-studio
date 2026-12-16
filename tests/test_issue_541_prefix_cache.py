@@ -77,6 +77,9 @@ def _llm_chain_graph(system_prompt):
 
 
 async def _run_two_calls(usage=None):
+    import os
+
+    os.environ["FUSION_PROJECT_CONTEXT"] = "0"
     client = CapturingClient(usage=usage)
     telemetry = TelemetryEngine()
     runtime = AgentRuntime(
@@ -89,6 +92,7 @@ async def _run_two_calls(usage=None):
     input_text = "hello"
     async for _ in runtime.execute_graph(graph, input_text):
         pass
+    os.environ.pop("FUSION_PROJECT_CONTEXT", None)
     return client, telemetry
 
 

@@ -9,6 +9,7 @@ bodies are verbatim moves from runtime.py; AgentRuntime inherits this mixin.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from ._runtime_helpers import (
     _parallel_branch_concurrency,
     logger,
 )
+from .active_run_control import TERMINAL_EVENTS
 from .context import AgentContext, AgentEvent, AgentEventType
 from .context_pruner import ContextPruner, PruneRule
 from .graph import AgentGraph, NodeConfig
@@ -66,7 +68,109 @@ def _llm_call_timeout() -> float:
         return 900.0
 
 
+class ExternalEffectOutcomeUnknown(RuntimeError):
+    pass
+
+
 class _NodeExecutorsMixin:
+    def _control_for_context(self, ctx: AgentContext):
+        control = getattr(self, "active_run_control", None)
+        execution_id = str(ctx.metadata.get("execution_id", "") or "")
+        return control if control is not None and execution_id else None
+
+    async def _execute_guarded_tool(
+        self,
+        ctx: AgentContext,
+        node: NodeConfig,
+        tool,
+        args: dict,
+        *,
+        operation_key: str,
+    ):
+        control = self._control_for_context(ctx)
+        if control is None:
+            return await tool.execute(**args), False
+        execution_id = str(ctx.metadata["execution_id"])
+        fencing_token = int(ctx.metadata.get("fencing_token", 0) or 0)
+        attempt_id = str(ctx.metadata.get("attempt_id", "") or "")
+        if not operation_key:
+            visit = ctx.metadata.get("tool_node_visits", {}).get(
+                ctx.current_node_id or node.label, ctx.iteration_count
+            )
+            operation_key = f"{ctx.current_node_id or node.label}:{visit}:{tool.name}"
+        effect_hash = hashlib.sha256(
+            json.dumps(
+                {"tool": tool.name, "args": args},
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode()
+        ).hexdigest()
+        decision = control.begin_external_effect(
+            execution_id,
+            operation_key=operation_key,
+            effect_hash=effect_hash,
+            fencing_token=fencing_token,
+            attempt_id=attempt_id,
+        )
+        if decision["status"] == "receipt":
+            logger.info(
+                "external effect replayed from receipt execution=%s operation=%s",
+                execution_id,
+                operation_key,
+            )
+            return decision["result"], True
+        if decision["status"] == "unresolved":
+            ctx.metadata["recovery_outcome_unknown"] = True
+            ctx.stop_reason = "outcome_unknown"
+            logger.error(
+                "external effect has unresolved outcome execution=%s operation=%s",
+                execution_id,
+                operation_key,
+            )
+            raise ExternalEffectOutcomeUnknown(
+                f"outcome_unknown: external effect '{operation_key}' was interrupted; "
+                "manual reconciliation is required before retry"
+            )
+        try:
+            result = await tool.execute(**args)
+        except asyncio.CancelledError:
+            logger.warning(
+                "external effect interrupted after intent execution=%s operation=%s",
+                execution_id,
+                operation_key,
+            )
+            raise
+        except Exception as exc:
+            ctx.metadata["recovery_outcome_unknown"] = True
+            ctx.stop_reason = "outcome_unknown"
+            state = control.state(execution_id)
+            if state is not None and state["status"] not in TERMINAL_EVENTS:
+                control.append(
+                    execution_id,
+                    "outcome_unknown",
+                    fencing_token=fencing_token,
+                    attempt_id=attempt_id,
+                    outstanding_resources=["tool_outcome_reconciliation"],
+                    reason=f"tool execution interrupted before receipt: {exc}",
+                )
+            logger.exception(
+                "external effect outcome unknown execution=%s operation=%s",
+                execution_id,
+                operation_key,
+            )
+            raise ExternalEffectOutcomeUnknown(
+                f"outcome_unknown: external effect '{operation_key}' requires reconciliation"
+            ) from exc
+        control.settle_external_effect(
+            execution_id,
+            operation_key=operation_key,
+            result=result,
+            fencing_token=fencing_token,
+            attempt_id=attempt_id,
+        )
+        return result, False
+
     @staticmethod
     def _thinking_visible(ctx: AgentContext, node: NodeConfig) -> bool:
         # N9 #348: run-level ctx var AND node-level opt-out. Default visible.
@@ -772,7 +876,7 @@ class _NodeExecutorsMixin:
                         node_id=node.label,
                     )
                 results = await asyncio.gather(
-                    *(self._exec_parallel_tool(ctx, node, fn, fa) for fn, fa, _tcid in parsed_calls)
+                    *(self._exec_parallel_tool(ctx, node, fn, fa, _tcid) for fn, fa, _tcid in parsed_calls)
                 )
                 for (fn, fa, tcid), res in zip(parsed_calls, results):
                     result_str, is_error = res
@@ -1087,7 +1191,9 @@ class _NodeExecutorsMixin:
                                 )
                             except Exception as e:
                                 logger.warning("telemetry start_span tool.call failed: %s", e)
-                        result = await tool.execute(**validated_args)
+                        result, _ = await self._execute_guarded_tool(
+                            ctx, node, tool, validated_args, operation_key=tc.get("id", "")
+                        )
                         if tool_span is not None and self.telemetry_engine is not None:
                             try:
                                 self.telemetry_engine.end_span(tool_span.span_id, status="ok")
@@ -1100,6 +1206,10 @@ class _NodeExecutorsMixin:
                                 self.telemetry_engine.end_span(tool_span.span_id, status="error")
                             except Exception as e:
                                 logger.warning("telemetry end_span tool.call failed: %s", e)
+                    except ExternalEffectOutcomeUnknown as e:
+                        ctx.error = str(e)
+                        yield AgentEvent(type=AgentEventType.ERROR, content=ctx.error, node_id=node.label)
+                        return
                     except Exception as e:
                         result = f"Error: {e}"
                         if tool_span is not None and self.telemetry_engine is not None:
@@ -1244,8 +1354,12 @@ class _NodeExecutorsMixin:
                     if is_tool_error:
                         tool_errors.append(f"{func_name}: {result}")
 
-            # Audit L-2: stop_on_tool_error on the LLM function-call path. The direct tool
-            # node path (2082) sets ctx.error + emits ERROR + returns to stop the cascade
+            if ctx.stop_reason == "outcome_unknown":
+                ctx.error = str(ctx.error or "outcome_unknown: external effect requires reconciliation")
+                yield AgentEvent(type=AgentEventType.ERROR, content=ctx.error, node_id=node.label)
+                return
+
+            # Audit L-2: stop_on_tool_error on the LLM function-call path. The direct tool            # node path (2082) sets ctx.error + emits ERROR + returns to stop the cascade
             # when a tool errors and graph.stop_on_tool_error=True; but this LLM path only
             # stuffed the error into tool_errors and kept going through retry_on_error,
             # never honoring stop_on_tool_error — the node-level switch silently no-oped
@@ -1588,7 +1702,7 @@ class _NodeExecutorsMixin:
                         break
 
     async def _exec_parallel_tool(
-        self, ctx: AgentContext, node: NodeConfig, func_name: str, func_args: dict
+        self, ctx: AgentContext, node: NodeConfig, func_name: str, func_args: dict, tool_call_id: str = ""
     ) -> tuple[str, bool]:
         # C1 parallel tool execution: arg validation + config defaults + execute,
         # returns (result_str, is_error).
@@ -1665,8 +1779,10 @@ class _NodeExecutorsMixin:
             if tool is None:
                 raise KeyError(func_name)
             validated_args = self._validate_tool_args(tool, func_args)
-            validated_args = self._merge_tool_config_defaults(func_name, validated_args)
-            result = await tool.execute(**validated_args)
+            validated_args = self._merge_tool_config_defaults(func_name, validated_args, ctx)
+            result, _ = await self._execute_guarded_tool(
+                ctx, node, tool, validated_args, operation_key=tool_call_id
+            )
         except KeyError:
             result = f"Error: Tool '{func_name}' not found"
         except Exception as e:
@@ -1928,12 +2044,19 @@ class _NodeExecutorsMixin:
             params = funnel_outcome.args
             logger.info("funnel hook rewrote tool-node args node=%s", node.label)
 
+        replayed = False
         try:
             tool = self.tools.get(node.tool_name)
             params = self._merge_tool_config_defaults(node.tool_name, params, ctx)
-            result = await tool.execute(**params)
+            result, replayed = await self._execute_guarded_tool(
+                ctx, node, tool, params, operation_key=""
+            )
         except KeyError:
             result = f"Error: Tool '{node.tool_name}' not found"
+        except ExternalEffectOutcomeUnknown as e:
+            ctx.error = str(e)
+            yield AgentEvent(type=AgentEventType.ERROR, content=ctx.error, node_id=node.label)
+            return
         except Exception as e:
             result = f"Error: {e}"
 
@@ -1950,6 +2073,7 @@ class _NodeExecutorsMixin:
             content=str(result),
             name=node.tool_name,
             node_id=node.label,
+            metadata={"recovery_replayed": True} if replayed else {},
         )
 
         # #202: direct tool node error detection. Matches the LLM-driven tool
@@ -2729,13 +2853,26 @@ class _NodeExecutorsMixin:
                 # (parent had it, child did not).
                 artifact_manager=self.artifact_manager,
             )
-            # Audit D-3: the sub-runtime inherits the parent runtime's plan_mode; otherwise
+            sub_runtime.active_run_control = getattr(self, "active_run_control", None)
             # while the parent is in read-only exploration parallel branches can still call
             # write tools and bypass the gate.
             # Audit A-1 Tier2: plan_mode is per-exec, passed via sub_ctx; the sub-runtime
             # dispatch (context provided) inherits it instead of writing the sub_runtime
             # singleton.
             sub_ctx = AgentContext()
+            sub_ctx.metadata.update(
+                {
+                    key: ctx.metadata[key]
+                    for key in ("execution_id", "attempt_id", "fencing_token")
+                    if key in ctx.metadata
+                }
+            )
+            sub_ctx.metadata.update(
+                {
+                    "tool_node_visits": dict(ctx.metadata.get("tool_node_visits", {})),
+                    "parallel_branch": edge_label or f"branch_{branch_idx}",
+                }
+            )
             sub_ctx.plan_mode = ctx.plan_mode
             # Audit P1-6: sub_ctx inherits the parent session_id/agent_id; otherwise branch
             # trajectory/checkpoint/memory all attach to a nonexistent session and the parent
@@ -2992,13 +3129,7 @@ class _NodeExecutorsMixin:
             # compaction triggers).
             artifact_manager=self.artifact_manager,
         )
-        # Audit D-3: the sub-runtime inherits the parent runtime's safety_gateway / store /
-        # memory_engine / plan_mode; otherwise sub-graph execution runs with no safety net
-        # (no L3 content checks + no read-only exploration gate + no persistence/memory)
-        # and the parent graph's authorized safety policy silently lapses in the sub-graph.
-        # Audit D-3: plan_mode inherited via sub_ctx (per-exec), not written to the
-        # sub_runtime singleton.
-        # Audit A-1 Tier2: dispatch (context provided) inherits ctx.plan_mode.
+        sub_runtime.active_run_control = getattr(self, "active_run_control", None)
         sub_ctx = AgentContext()
         sub_ctx.plan_mode = ctx.plan_mode
         # Audit P1-6: sub_ctx inherits the parent session_id/agent_id so sub-graph execution
@@ -3006,6 +3137,14 @@ class _NodeExecutorsMixin:
         # the parallel-branch handling.
         sub_ctx.session_id = ctx.session_id
         sub_ctx.agent_id = ctx.agent_id
+        sub_ctx.metadata.update(
+            {
+                key: ctx.metadata[key]
+                for key in ("execution_id", "attempt_id", "fencing_token")
+                if key in ctx.metadata
+            }
+        )
+        sub_ctx.metadata["tool_node_visits"] = dict(ctx.metadata.get("tool_node_visits", {}))
         # Audit E-16: sub-runtimes inherit parent depth +1; the count spans the sub-graph chain.
         sub_runtime._sub_graph_depth = self._sub_graph_depth + 1
         # Audit P0-3: sub-runtimes inherit the parent default budget — consistent token limits.

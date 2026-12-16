@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import signal
 from pathlib import Path
 
 from .base import BaseTool
@@ -242,14 +243,20 @@ class TerminalTool(TerminalBackgroundMixin, BaseTool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workdir if workdir else None,
+                start_new_session=True,
             )
 
             try:
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except asyncio.TimeoutError:
-                proc.kill()
+                os.killpg(proc.pid, signal.SIGKILL)
                 await proc.wait()
                 return f"Error: Command timed out after {timeout}s"
+            except asyncio.CancelledError:
+                os.killpg(proc.pid, signal.SIGKILL)
+                await proc.wait()
+                logger.info("terminal process group killed pid=%d after cancellation", proc.pid)
+                raise
 
             output_parts = []
             if stdout:
