@@ -68,14 +68,14 @@ class EditorRunRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     prompt: str = Field(min_length=1, max_length=8000)
-    deck_schema: dict[str, Any] = Field(alias="schema")
+    deck_schema: dict[str, Any] = Field(default_factory=dict, alias="schema")
     dossier: dict[str, Any] = Field(default_factory=dict)
 
 
 class PatchRunRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    patch_schema: dict[str, Any] = Field(alias="schema")
+    patch_schema: dict[str, Any] = Field(default_factory=dict, alias="schema")
     current_ast: dict[str, Any]
     dirty_slide_ids: list[str] = Field(min_length=1, max_length=200)
     gate_findings: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
@@ -272,13 +272,39 @@ def _validate_visual_payload(payload: dict[str, Any], trace_id: str) -> None:
             )
 
 
+def _build_run_gateway(base_gateway: Any) -> Any:
+    # Each role run executes on its own worker-thread event loop. A shared
+    # FusionMLXClient caches one httpx.AsyncClient bound to the first loop;
+    # reusing it from a later loop fails with "Event loop is closed" once the
+    # upstream keep-alive connection is reused. Clone the gateway per run so
+    # every run owns a fresh transport with the same endpoint/key/model.
+    if base_gateway is None:
+        return None
+    from agent_runtime.llm_gateway import LLMGateway
+    from server.fusion_mlx_client import FusionMLXClient
+
+    gateway = LLMGateway(default_model=getattr(base_gateway, "_default_model", ""))
+    client = getattr(base_gateway, "_default_client", None)
+    if client is not None:
+        gateway.set_default_client(
+            FusionMLXClient(
+                base_url=getattr(client, "base_url", "") or "",
+                api_key=getattr(client, "api_key", None),
+                timeout=getattr(client, "timeout", None),
+                default_model=getattr(client, "default_model", "") or "",
+            )
+        )
+    return gateway
+
+
 def _spawn_execution(store: Any, task_id: str, role: str, payload: dict[str, Any]) -> None:
     # Dedicated worker thread with its own loop: model runs are long and must
     # not tie up the request loop; also keeps runs alive across test-client
     # request cycles where per-request loops would cancel create_task jobs.
     def runner() -> None:
         try:
-            asyncio.run(_execute_role_task(store, task_id, role, payload))
+            gateway = _build_run_gateway(_deps.gateway_getter() if _deps else None)
+            asyncio.run(_execute_role_task(store, task_id, role, payload, gateway))
         except Exception:
             logger.exception("role run %s (%s) executor crashed", task_id, role)
 
@@ -286,11 +312,10 @@ def _spawn_execution(store: Any, task_id: str, role: str, payload: dict[str, Any
 
 
 async def _execute_role_task(
-    store: Any, task_id: str, role: str, payload: dict[str, Any]
+    store: Any, task_id: str, role: str, payload: dict[str, Any], gateway: Any = None
 ) -> None:
     try:
         store.update_status(task_id, "running")
-        gateway = _deps.gateway_getter() if _deps else None
         runner = _ROLE_RUNNERS.get(role)
         if runner is None:
             raise RoleValidationError("ROLE_UNSUPPORTED", f"unsupported role: {role}")
