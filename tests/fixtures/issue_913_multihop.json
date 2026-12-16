@@ -1,0 +1,1960 @@
+{
+  "schema_version": 1,
+  "gold_provenance": "manually authored synthetic cases and evidence sets",
+  "cases": [
+    {
+      "case_id": "mh001",
+      "domain": "machine-learning",
+      "question": "Which scheduler family reduced cold-start latency in the inference stack derived from Atlas, and by how much?",
+      "answer": "Helix scheduler reduced cold-start latency by 37 percent.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which inference runtime was derived from Atlas?",
+        "Which scheduler did the Nimbus runtime adopt?",
+        "What cold-start reduction did Helix report?"
+      ],
+      "documents": [
+        {
+          "doc_id": "atlas",
+          "title": "Atlas Lineage in Serving Systems",
+          "snippet": "The Nimbus runtime was derived from the Atlas inference stack.",
+          "aliases": [
+            "atlas",
+            "nimbus",
+            "runtime"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh001/atlas"
+        },
+        {
+          "doc_id": "nimbus",
+          "title": "Nimbus Scheduler Design",
+          "snippet": "Nimbus adopted the Helix scheduler for distributed inference.",
+          "aliases": [
+            "nimbus",
+            "helix",
+            "scheduler"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh001/nimbus"
+        },
+        {
+          "doc_id": "helix",
+          "title": "Helix Cold-Start Evaluation",
+          "snippet": "Helix reduced cold-start latency by 37 percent on Nimbus workloads.",
+          "aliases": [
+            "helix",
+            "cold-start",
+            "37"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh001/helix"
+        },
+        {
+          "doc_id": "atlas-risk",
+          "title": "Atlas Scaling Risks",
+          "snippet": "Atlas reports batching risks without a scheduler cold-start measurement.",
+          "aliases": [
+            "atlas",
+            "scheduler",
+            "cold-start"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh001/atlas-risk"
+        },
+        {
+          "doc_id": "other",
+          "title": "Helios Queue Benchmarks",
+          "snippet": "Helios improved queue throughput by 12 percent, unrelated to Nimbus.",
+          "aliases": [
+            "helios",
+            "scheduler",
+            "latency"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh001/other"
+        }
+      ],
+      "evidence_doc_ids": [
+        "atlas",
+        "nimbus",
+        "helix"
+      ],
+      "distractor_doc_ids": [
+        "atlas-risk",
+        "other"
+      ]
+    },
+    {
+      "case_id": "mh002",
+      "domain": "climate",
+      "question": "Which basin contains the city whose water utility adopted Sierra sensors?",
+      "answer": "Bellwether lies within the Meridian river basin.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which city utility adopted Sierra sensors?",
+        "Which basin contains Bellwether city?"
+      ],
+      "documents": [
+        {
+          "doc_id": "sierra",
+          "title": "Sierra Municipal Sensor Deployment",
+          "snippet": "Bellwether city water utility adopted Sierra sensors.",
+          "aliases": [
+            "sierra",
+            "bellwether",
+            "utility"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh002/sierra"
+        },
+        {
+          "doc_id": "bellwether",
+          "title": "Bellwether Hydrological Boundary",
+          "snippet": "Bellwether lies within the Meridian river basin.",
+          "aliases": [
+            "bellwether",
+            "meridian",
+            "basin"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh002/bellwether"
+        },
+        {
+          "doc_id": "meridian",
+          "title": "Meridian Flood Threshold Study",
+          "snippet": "The Meridian basin flood threshold fell by 18 centimeters after wetland loss.",
+          "aliases": [
+            "meridian",
+            "flood",
+            "18"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh002/meridian"
+        },
+        {
+          "doc_id": "sensor-cost",
+          "title": "Sierra Sensor Costs",
+          "snippet": "Sierra sensors cut maintenance cost by 9 percent.",
+          "aliases": [
+            "sierra",
+            "sensors",
+            "cost"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh002/sensor-cost"
+        },
+        {
+          "doc_id": "wrong-basin",
+          "title": "Meridian Air Quality",
+          "snippet": "Meridian air monitoring found a 4 percent ozone change, not flooding.",
+          "aliases": [
+            "meridian",
+            "threshold",
+            "18"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh002/wrong-basin"
+        }
+      ],
+      "evidence_doc_ids": [
+        "sierra",
+        "bellwether"
+      ],
+      "distractor_doc_ids": [
+        "sensor-cost",
+        "wrong-basin",
+        "meridian"
+      ]
+    },
+    {
+      "case_id": "mh003",
+      "domain": "biology",
+      "question": "Which compound restored growth in the crop carrying the resistance allele first mapped in the Larch cultivar?",
+      "answer": "Compound K27 restored growth by 22 percent in Ember wheat.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which resistance allele was first mapped in Larch?",
+        "Which crop cultivar carries the R8 allele?",
+        "Which compound restored growth in Ember wheat and by how much?"
+      ],
+      "documents": [
+        {
+          "doc_id": "larch",
+          "title": "Larch Resistance Mapping",
+          "snippet": "The R8 resistance allele was first mapped in the Larch cultivar.",
+          "aliases": [
+            "larch",
+            "r8",
+            "allele"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh003/larch"
+        },
+        {
+          "doc_id": "ember",
+          "title": "Ember Wheat Genotyping",
+          "snippet": "Ember wheat carries the R8 allele but shows growth suppression.",
+          "aliases": [
+            "ember",
+            "r8",
+            "wheat"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh003/ember"
+        },
+        {
+          "doc_id": "k27",
+          "title": "K27 Growth Rescue Trial",
+          "snippet": "Compound K27 restored growth by 22 percent in Ember wheat.",
+          "aliases": [
+            "k27",
+            "ember",
+            "22"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh003/k27"
+        },
+        {
+          "doc_id": "larch-yield",
+          "title": "Larch Yield Survey",
+          "snippet": "Larch yield increased 5 percent under irrigation, unrelated to K27.",
+          "aliases": [
+            "larch",
+            "growth",
+            "compound"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh003/larch-yield"
+        },
+        {
+          "doc_id": "k19",
+          "title": "K19 Control Experiment",
+          "snippet": "K19 restored growth by 3 percent in a different cultivar.",
+          "aliases": [
+            "k19",
+            "ember",
+            "growth"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh003/k19"
+        }
+      ],
+      "evidence_doc_ids": [
+        "larch",
+        "ember",
+        "k27"
+      ],
+      "distractor_doc_ids": [
+        "larch-yield",
+        "k19"
+      ]
+    },
+    {
+      "case_id": "mh004",
+      "domain": "computer-systems",
+      "question": "Which cache format did the team behind the Quill datastore choose?",
+      "answer": "The Northstar team chose PackedRow for its shared cache format.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which team created the Quill datastore?",
+        "Which cache format did the Northstar team choose?"
+      ],
+      "documents": [
+        {
+          "doc_id": "quill",
+          "title": "Quill Datastore Authorship",
+          "snippet": "The Northstar team created the Quill datastore.",
+          "aliases": [
+            "quill",
+            "northstar",
+            "datastore"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh004/quill"
+        },
+        {
+          "doc_id": "northstar",
+          "title": "Northstar Cache Format Selection",
+          "snippet": "The Northstar team chose PackedRow for its shared cache format.",
+          "aliases": [
+            "northstar",
+            "packedrow",
+            "cache"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh004/northstar"
+        },
+        {
+          "doc_id": "packedrow",
+          "title": "PackedRow Storage Evaluation",
+          "snippet": "PackedRow retained 11 percent storage overhead after compaction.",
+          "aliases": [
+            "packedrow",
+            "storage",
+            "11"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh004/packedrow"
+        },
+        {
+          "doc_id": "quill-latency",
+          "title": "Quill Read Latency",
+          "snippet": "Quill reduced read latency by 8 percent with an unrelated index.",
+          "aliases": [
+            "quill",
+            "cache",
+            "overhead"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh004/quill-latency"
+        },
+        {
+          "doc_id": "packedcol",
+          "title": "PackedCol Compression",
+          "snippet": "PackedCol retained 19 percent overhead in another system.",
+          "aliases": [
+            "packedcol",
+            "storage",
+            "11"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh004/packedcol"
+        }
+      ],
+      "evidence_doc_ids": [
+        "quill",
+        "northstar"
+      ],
+      "distractor_doc_ids": [
+        "quill-latency",
+        "packedcol",
+        "packedrow"
+      ]
+    },
+    {
+      "case_id": "mh005",
+      "domain": "materials",
+      "question": "What tensile-strength gain was reported for the coating applied to the alloy used in the Kestrel turbine?",
+      "answer": "Ceramide coating increased tensile strength by 14 percent.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which alloy is used in the Kestrel turbine?",
+        "Which coating was applied to the M42 alloy?",
+        "What tensile-strength gain did Ceramide report?"
+      ],
+      "documents": [
+        {
+          "doc_id": "kestrel",
+          "title": "Kestrel Turbine Material Specification",
+          "snippet": "The Kestrel turbine uses the M42 alloy in its rotor.",
+          "aliases": [
+            "kestrel",
+            "m42",
+            "alloy"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh005/kestrel"
+        },
+        {
+          "doc_id": "m42",
+          "title": "M42 Surface Treatment Study",
+          "snippet": "Researchers applied the Ceramide coating to M42 alloy samples.",
+          "aliases": [
+            "m42",
+            "ceramide",
+            "coating"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh005/m42"
+        },
+        {
+          "doc_id": "ceramide",
+          "title": "Ceramide Mechanical Results",
+          "snippet": "Ceramide increased tensile strength by 14 percent on coated M42.",
+          "aliases": [
+            "ceramide",
+            "tensile",
+            "14"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh005/ceramide"
+        },
+        {
+          "doc_id": "kestrel-noise",
+          "title": "Kestrel Acoustic Test",
+          "snippet": "Kestrel lowered acoustic emissions by 6 decibels.",
+          "aliases": [
+            "kestrel",
+            "coating",
+            "strength"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh005/kestrel-noise"
+        },
+        {
+          "doc_id": "ceraglass",
+          "title": "Ceraglass Strength Study",
+          "snippet": "Ceraglass increased flexural strength by 10 percent on glass.",
+          "aliases": [
+            "ceraglass",
+            "tensile",
+            "14"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh005/ceraglass"
+        }
+      ],
+      "evidence_doc_ids": [
+        "kestrel",
+        "m42",
+        "ceramide"
+      ],
+      "distractor_doc_ids": [
+        "kestrel-noise",
+        "ceraglass"
+      ]
+    },
+    {
+      "case_id": "mh006",
+      "domain": "public-health",
+      "question": "Which hospital network uses the triage model validated at Saint Aurelia?",
+      "answer": "Harbor Health uses the T3 triage model across its network.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which triage model was validated at Saint Aurelia?",
+        "Which hospital network uses the T3 triage model?"
+      ],
+      "documents": [
+        {
+          "doc_id": "aurelia",
+          "title": "Saint Aurelia Triage Validation",
+          "snippet": "The T3 triage model was validated at Saint Aurelia hospital.",
+          "aliases": [
+            "aurelia",
+            "t3",
+            "triage"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh006/aurelia"
+        },
+        {
+          "doc_id": "harbor",
+          "title": "Harbor Health Triage Operations",
+          "snippet": "Harbor Health uses the T3 triage model across its network.",
+          "aliases": [
+            "harbor",
+            "t3",
+            "hospital"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh006/harbor"
+        },
+        {
+          "doc_id": "bridgecall",
+          "title": "BridgeCall Readmission Trial",
+          "snippet": "BridgeCall lowered readmissions by 16 percent at Harbor Health.",
+          "aliases": [
+            "bridgecall",
+            "harbor",
+            "16"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh006/bridgecall"
+        },
+        {
+          "doc_id": "t3-cost",
+          "title": "T3 Cost Analysis",
+          "snippet": "T3 reduced triage time by 7 minutes without measuring readmissions.",
+          "aliases": [
+            "t3",
+            "intervention",
+            "readmissions"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh006/t3-cost"
+        },
+        {
+          "doc_id": "homevisit",
+          "title": "HomeVisit Program",
+          "snippet": "HomeVisit lowered readmissions by 5 percent at another hospital.",
+          "aliases": [
+            "homevisit",
+            "harbor",
+            "readmissions"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh006/homevisit"
+        }
+      ],
+      "evidence_doc_ids": [
+        "aurelia",
+        "harbor"
+      ],
+      "distractor_doc_ids": [
+        "t3-cost",
+        "homevisit",
+        "bridgecall"
+      ]
+    },
+    {
+      "case_id": "mh007",
+      "domain": "machine-learning",
+      "question": "Which optimizer matched the validation score of the method introduced in the Mosaic paper, and what score did both reach?",
+      "answer": "StableStep matched Mosaic at 91.2 percent validation accuracy.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which training method was introduced in Mosaic?",
+        "Which optimizer was compared with the Echo method?",
+        "What validation score did StableStep and Echo reach?"
+      ],
+      "documents": [
+        {
+          "doc_id": "mosaic",
+          "title": "Mosaic Training Method",
+          "snippet": "Mosaic introduced the Echo method for robust model training.",
+          "aliases": [
+            "mosaic",
+            "echo",
+            "method"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh007/mosaic"
+        },
+        {
+          "doc_id": "echo",
+          "title": "Echo Optimizer Comparison",
+          "snippet": "The Echo method was compared with the StableStep optimizer.",
+          "aliases": [
+            "echo",
+            "stablestep",
+            "optimizer"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh007/echo"
+        },
+        {
+          "doc_id": "stablestep",
+          "title": "StableStep Validation Results",
+          "snippet": "StableStep and Echo both reached 91.2 percent validation accuracy.",
+          "aliases": [
+            "stablestep",
+            "echo",
+            "91.2"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh007/stablestep"
+        },
+        {
+          "doc_id": "mosaic-data",
+          "title": "Mosaic Dataset Card",
+          "snippet": "Mosaic uses 40000 examples, with no optimizer comparison.",
+          "aliases": [
+            "mosaic",
+            "optimizer",
+            "validation"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh007/mosaic-data"
+        },
+        {
+          "doc_id": "faststep",
+          "title": "FastStep Convergence",
+          "snippet": "FastStep reached 88.4 percent validation accuracy.",
+          "aliases": [
+            "faststep",
+            "stablestep",
+            "validation"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh007/faststep"
+        }
+      ],
+      "evidence_doc_ids": [
+        "mosaic",
+        "echo",
+        "stablestep"
+      ],
+      "distractor_doc_ids": [
+        "mosaic-data",
+        "faststep"
+      ]
+    },
+    {
+      "case_id": "mh008",
+      "domain": "energy",
+      "question": "Which battery chemistry was deployed at the station served by North Cable?",
+      "answer": "Harbor station deployed the IronFlow battery chemistry.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which station is served by North Cable?",
+        "Which battery chemistry was deployed at Harbor station?"
+      ],
+      "documents": [
+        {
+          "doc_id": "cable",
+          "title": "North Cable Grid Connection",
+          "snippet": "North Cable serves the Harbor energy storage station.",
+          "aliases": [
+            "north",
+            "cable",
+            "harbor"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh008/cable"
+        },
+        {
+          "doc_id": "harbor",
+          "title": "Harbor Station Chemistry Selection",
+          "snippet": "Harbor station deployed the IronFlow battery chemistry.",
+          "aliases": [
+            "harbor",
+            "ironflow",
+            "battery"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh008/harbor"
+        },
+        {
+          "doc_id": "ironflow",
+          "title": "IronFlow Efficiency Benchmark",
+          "snippet": "IronFlow achieved 82 percent round-trip efficiency at Harbor.",
+          "aliases": [
+            "ironflow",
+            "efficiency",
+            "82"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh008/ironflow"
+        },
+        {
+          "doc_id": "cable-capacity",
+          "title": "North Cable Capacity",
+          "snippet": "North Cable carries 500 megawatts, not battery efficiency.",
+          "aliases": [
+            "north",
+            "cable",
+            "battery"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh008/cable-capacity"
+        },
+        {
+          "doc_id": "zincflow",
+          "title": "ZincFlow Storage Results",
+          "snippet": "ZincFlow achieved 76 percent round-trip efficiency.",
+          "aliases": [
+            "zincflow",
+            "ironflow",
+            "efficiency"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh008/zincflow"
+        }
+      ],
+      "evidence_doc_ids": [
+        "cable",
+        "harbor"
+      ],
+      "distractor_doc_ids": [
+        "cable-capacity",
+        "zincflow",
+        "ironflow"
+      ]
+    },
+    {
+      "case_id": "mh009",
+      "domain": "cybersecurity",
+      "question": "Which mitigation stopped the attack class affecting the protocol implemented by the Juniper gateway?",
+      "answer": "Nonce pinning stopped replay attacks with a 99 percent block rate.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which protocol is implemented by the Juniper gateway?",
+        "Which attack class affects the S4 protocol?",
+        "Which mitigation stopped replay attacks and at what rate?"
+      ],
+      "documents": [
+        {
+          "doc_id": "juniper",
+          "title": "Juniper Gateway Protocol Support",
+          "snippet": "The Juniper gateway implements the S4 protocol.",
+          "aliases": [
+            "juniper",
+            "s4",
+            "protocol"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh009/juniper"
+        },
+        {
+          "doc_id": "s4",
+          "title": "S4 Protocol Threat Analysis",
+          "snippet": "The S4 protocol is vulnerable to replay attacks.",
+          "aliases": [
+            "s4",
+            "replay",
+            "attack"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh009/s4"
+        },
+        {
+          "doc_id": "nonce",
+          "title": "Nonce Pinning Defense Evaluation",
+          "snippet": "Nonce pinning stopped replay attacks with a 99 percent block rate.",
+          "aliases": [
+            "nonce",
+            "replay",
+            "99"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh009/nonce"
+        },
+        {
+          "doc_id": "juniper-speed",
+          "title": "Juniper Throughput Report",
+          "snippet": "Juniper reached 20 gigabits throughput without security tests.",
+          "aliases": [
+            "juniper",
+            "attack",
+            "mitigation"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh009/juniper-speed"
+        },
+        {
+          "doc_id": "timestamp",
+          "title": "Timestamp Defense",
+          "snippet": "Timestamps stopped 71 percent of replay attempts in a different protocol.",
+          "aliases": [
+            "timestamp",
+            "replay",
+            "mitigation"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh009/timestamp"
+        }
+      ],
+      "evidence_doc_ids": [
+        "juniper",
+        "s4",
+        "nonce"
+      ],
+      "distractor_doc_ids": [
+        "juniper-speed",
+        "timestamp"
+      ]
+    },
+    {
+      "case_id": "mh010",
+      "domain": "economics",
+      "question": "Which subsidy did the region containing Port Lumen adopt?",
+      "answer": "Westreach adopted the R2 employment subsidy.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which region contains Port Lumen?",
+        "Which subsidy did Westreach adopt?"
+      ],
+      "documents": [
+        {
+          "doc_id": "lumen",
+          "title": "Port Lumen Administrative Boundary",
+          "snippet": "Port Lumen industrial zone is located in Westreach region.",
+          "aliases": [
+            "lumen",
+            "westreach",
+            "region"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh010/lumen"
+        },
+        {
+          "doc_id": "westreach",
+          "title": "Westreach Industrial Policy",
+          "snippet": "Westreach adopted the R2 employment subsidy.",
+          "aliases": [
+            "westreach",
+            "r2",
+            "subsidy"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh010/westreach"
+        },
+        {
+          "doc_id": "r2",
+          "title": "R2 Subsidy Employment Estimate",
+          "snippet": "The R2 subsidy increased employment by 6.5 percent in Westreach.",
+          "aliases": [
+            "r2",
+            "employment",
+            "6.5"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh010/r2"
+        },
+        {
+          "doc_id": "lumen-trade",
+          "title": "Port Lumen Trade Volume",
+          "snippet": "Port Lumen trade volume rose 8 percent, unrelated to subsidies.",
+          "aliases": [
+            "lumen",
+            "employment",
+            "subsidy"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh010/lumen-trade"
+        },
+        {
+          "doc_id": "r3",
+          "title": "R3 Tax Credit Evaluation",
+          "snippet": "The R3 tax credit increased employment by 2 percent elsewhere.",
+          "aliases": [
+            "r3",
+            "employment",
+            "6.5"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh010/r3"
+        }
+      ],
+      "evidence_doc_ids": [
+        "lumen",
+        "westreach"
+      ],
+      "distractor_doc_ids": [
+        "lumen-trade",
+        "r3",
+        "r2"
+      ]
+    },
+    {
+      "case_id": "mh011",
+      "domain": "robotics",
+      "question": "What localization error was measured for the sensor suite installed on the robot built by the Aster laboratory?",
+      "answer": "The LidarVision suite measured 4.2 centimeters localization error.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which robot was built by Aster laboratory?",
+        "Which sensor suite is installed on the Rove robot?",
+        "What localization error did LidarVision measure?"
+      ],
+      "documents": [
+        {
+          "doc_id": "aster",
+          "title": "Aster Laboratory Robot Platform",
+          "snippet": "Aster laboratory built the Rove robot.",
+          "aliases": [
+            "aster",
+            "rove",
+            "robot"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh011/aster"
+        },
+        {
+          "doc_id": "rove",
+          "title": "Rove Sensor Integration",
+          "snippet": "The Rove robot carries the LidarVision sensor suite.",
+          "aliases": [
+            "rove",
+            "lidarvision",
+            "sensor"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh011/rove"
+        },
+        {
+          "doc_id": "lidarvision",
+          "title": "LidarVision Localization Benchmark",
+          "snippet": "LidarVision measured 4.2 centimeters localization error on Rove.",
+          "aliases": [
+            "lidarvision",
+            "localization",
+            "4.2"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh011/lidarvision"
+        },
+        {
+          "doc_id": "aster-arm",
+          "title": "Aster Manipulator Study",
+          "snippet": "Aster improved arm accuracy by 3 percent without localization tests.",
+          "aliases": [
+            "aster",
+            "sensor",
+            "localization"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh011/aster-arm"
+        },
+        {
+          "doc_id": "sonarvision",
+          "title": "SonarVision Indoor Test",
+          "snippet": "SonarVision measured 9.8 centimeters localization error.",
+          "aliases": [
+            "sonarvision",
+            "localization",
+            "4.2"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh011/sonarvision"
+        }
+      ],
+      "evidence_doc_ids": [
+        "aster",
+        "rove",
+        "lidarvision"
+      ],
+      "distractor_doc_ids": [
+        "aster-arm",
+        "sonarvision"
+      ]
+    },
+    {
+      "case_id": "mh012",
+      "domain": "linguistics",
+      "question": "Which ambiguity was identified in the corpus used to train the Babel-7 parser?",
+      "answer": "ScopeBank annotations contain scope ambiguity in nested clauses.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which corpus trained the Babel-7 parser?",
+        "Which ambiguity was identified in the ScopeBank corpus?"
+      ],
+      "documents": [
+        {
+          "doc_id": "babel",
+          "title": "Babel-7 Parser Training Data",
+          "snippet": "The Babel-7 parser was trained on the ScopeBank corpus.",
+          "aliases": [
+            "babel",
+            "scopebank",
+            "corpus"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh012/babel"
+        },
+        {
+          "doc_id": "scopebank",
+          "title": "ScopeBank Error Analysis",
+          "snippet": "ScopeBank annotations contain scope ambiguity in nested clauses.",
+          "aliases": [
+            "scopebank",
+            "scope",
+            "ambiguity"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh012/scopebank"
+        },
+        {
+          "doc_id": "g9",
+          "title": "G9 Annotation Guideline Study",
+          "snippet": "The G9 guideline resolved 84 percent of scope ambiguities.",
+          "aliases": [
+            "g9",
+            "scope",
+            "84"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh012/g9"
+        },
+        {
+          "doc_id": "babel-speed",
+          "title": "Babel-7 Parsing Speed",
+          "snippet": "Babel-7 parses 120 sentences per second.",
+          "aliases": [
+            "babel",
+            "ambiguity",
+            "guideline"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh012/babel-speed"
+        },
+        {
+          "doc_id": "g8",
+          "title": "G8 Coreference Guideline",
+          "snippet": "G8 resolved 70 percent of coreference ambiguities, not scope.",
+          "aliases": [
+            "g8",
+            "ambiguity",
+            "84"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh012/g8"
+        }
+      ],
+      "evidence_doc_ids": [
+        "babel",
+        "scopebank"
+      ],
+      "distractor_doc_ids": [
+        "babel-speed",
+        "g8",
+        "g9"
+      ]
+    },
+    {
+      "case_id": "mh013",
+      "domain": "machine-learning",
+      "question": "Which retrieval index supported the knowledge base used by the assistant evaluated on the Lantern benchmark?",
+      "answer": "HNSW supported the Cobalt knowledge base with 95 percent recall.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which assistant was evaluated on Lantern?",
+        "Which knowledge base does the Sage assistant use?",
+        "Which retrieval index supports Cobalt and what recall did it reach?"
+      ],
+      "documents": [
+        {
+          "doc_id": "lantern",
+          "title": "Lantern Assistant Evaluation",
+          "snippet": "The Sage assistant was evaluated on the Lantern benchmark.",
+          "aliases": [
+            "lantern",
+            "sage",
+            "assistant"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh013/lantern"
+        },
+        {
+          "doc_id": "sage",
+          "title": "Sage Knowledge Architecture",
+          "snippet": "The Sage assistant uses the Cobalt knowledge base.",
+          "aliases": [
+            "sage",
+            "cobalt",
+            "knowledge"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh013/sage"
+        },
+        {
+          "doc_id": "cobalt",
+          "title": "Cobalt Retrieval Index Study",
+          "snippet": "Cobalt uses HNSW and reached 95 percent recall.",
+          "aliases": [
+            "cobalt",
+            "hnsw",
+            "95"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh013/cobalt"
+        },
+        {
+          "doc_id": "lantern-score",
+          "title": "Lantern Scoring Rules",
+          "snippet": "Lantern assigns 3 points per correct answer.",
+          "aliases": [
+            "lantern",
+            "retrieval",
+            "recall"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh013/lantern-score"
+        },
+        {
+          "doc_id": "flat",
+          "title": "Flat Index Baseline",
+          "snippet": "The Flat index reached 81 percent recall on another corpus.",
+          "aliases": [
+            "flat",
+            "cobalt",
+            "recall"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh013/flat"
+        }
+      ],
+      "evidence_doc_ids": [
+        "lantern",
+        "sage",
+        "cobalt"
+      ],
+      "distractor_doc_ids": [
+        "lantern-score",
+        "flat"
+      ]
+    },
+    {
+      "case_id": "mh014",
+      "domain": "climate",
+      "question": "Which irrigation method is used in the district downstream of Grey Dam?",
+      "answer": "Sunfield farms use pulse irrigation for millet.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which district is downstream of Grey Dam?",
+        "Which irrigation method is used in Sunfield?"
+      ],
+      "documents": [
+        {
+          "doc_id": "dam",
+          "title": "Grey Dam Downstream Map",
+          "snippet": "Sunfield district lies downstream of Grey Dam.",
+          "aliases": [
+            "grey",
+            "dam",
+            "sunfield"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh014/dam"
+        },
+        {
+          "doc_id": "sunfield",
+          "title": "Sunfield Irrigation Practice",
+          "snippet": "Sunfield farms use pulse irrigation for millet.",
+          "aliases": [
+            "sunfield",
+            "pulse",
+            "irrigation"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh014/sunfield"
+        },
+        {
+          "doc_id": "pulse",
+          "title": "Pulse Irrigation Yield Trial",
+          "snippet": "Pulse irrigation increased millet yield by 13 percent in Sunfield.",
+          "aliases": [
+            "pulse",
+            "millet",
+            "13"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh014/pulse"
+        },
+        {
+          "doc_id": "dam-level",
+          "title": "Grey Dam Water Level",
+          "snippet": "Grey Dam storage fell 5 percent without crop measurements.",
+          "aliases": [
+            "grey",
+            "dam",
+            "irrigation"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh014/dam-level"
+        },
+        {
+          "doc_id": "drip",
+          "title": "Drip Irrigation Comparison",
+          "snippet": "Drip irrigation increased rice yield by 9 percent.",
+          "aliases": [
+            "drip",
+            "irrigation",
+            "13"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh014/drip"
+        }
+      ],
+      "evidence_doc_ids": [
+        "dam",
+        "sunfield"
+      ],
+      "distractor_doc_ids": [
+        "dam-level",
+        "drip",
+        "pulse"
+      ]
+    },
+    {
+      "case_id": "mh015",
+      "domain": "biology",
+      "question": "Which protein regulated the pathway activated by the compound identified in the Blue Moss extract?",
+      "answer": "Protein P17 regulated the N2 pathway and increased signaling by 28 percent.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which compound was identified in Blue Moss extract?",
+        "Which pathway does the B3 compound activate?",
+        "Which protein regulates the N2 pathway and what signaling change resulted?"
+      ],
+      "documents": [
+        {
+          "doc_id": "moss",
+          "title": "Blue Moss Chemical Analysis",
+          "snippet": "Blue Moss extract contains the B3 compound.",
+          "aliases": [
+            "blue",
+            "moss",
+            "b3"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh015/moss"
+        },
+        {
+          "doc_id": "b3",
+          "title": "B3 Pathway Activation",
+          "snippet": "The B3 compound activates the N2 signaling pathway.",
+          "aliases": [
+            "b3",
+            "n2",
+            "pathway"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh015/b3"
+        },
+        {
+          "doc_id": "p17",
+          "title": "P17 Pathway Regulation",
+          "snippet": "Protein P17 regulates N2 and increased signaling by 28 percent.",
+          "aliases": [
+            "p17",
+            "n2",
+            "28"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh015/p17"
+        },
+        {
+          "doc_id": "moss-growth",
+          "title": "Blue Moss Growth Survey",
+          "snippet": "Blue Moss grows 6 millimeters per month.",
+          "aliases": [
+            "blue",
+            "moss",
+            "pathway"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh015/moss-growth"
+        },
+        {
+          "doc_id": "p12",
+          "title": "P12 Signaling Study",
+          "snippet": "Protein P12 regulates N4 with a 10 percent change.",
+          "aliases": [
+            "p12",
+            "pathway",
+            "28"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh015/p12"
+        }
+      ],
+      "evidence_doc_ids": [
+        "moss",
+        "b3",
+        "p17"
+      ],
+      "distractor_doc_ids": [
+        "moss-growth",
+        "p12"
+      ]
+    },
+    {
+      "case_id": "mh016",
+      "domain": "computer-systems",
+      "question": "Which scheduler is used by the database fork maintained by the Cobalt group?",
+      "answer": "QuasarDB uses the FairQueue scheduler.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which database fork is maintained by Cobalt group?",
+        "Which scheduler does QuasarDB use?"
+      ],
+      "documents": [
+        {
+          "doc_id": "cobalt",
+          "title": "Cobalt Database Maintenance",
+          "snippet": "The Cobalt group maintains the QuasarDB database fork.",
+          "aliases": [
+            "cobalt",
+            "quasardb",
+            "database"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh016/cobalt"
+        },
+        {
+          "doc_id": "quasardb",
+          "title": "QuasarDB Scheduling Architecture",
+          "snippet": "QuasarDB uses the FairQueue scheduler.",
+          "aliases": [
+            "quasardb",
+            "fairqueue",
+            "scheduler"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh016/quasardb"
+        },
+        {
+          "doc_id": "fairqueue",
+          "title": "FairQueue Tail-Latency Results",
+          "snippet": "FairQueue reduced tail latency by 31 percent in QuasarDB.",
+          "aliases": [
+            "fairqueue",
+            "latency",
+            "31"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh016/fairqueue"
+        },
+        {
+          "doc_id": "cobalt-storage",
+          "title": "Cobalt Storage Format",
+          "snippet": "Cobalt reduced storage use by 4 percent.",
+          "aliases": [
+            "cobalt",
+            "scheduler",
+            "latency"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh016/cobalt-storage"
+        },
+        {
+          "doc_id": "lifo",
+          "title": "LIFO Queue Baseline",
+          "snippet": "LIFO increased tail latency by 12 percent.",
+          "aliases": [
+            "lifo",
+            "latency",
+            "31"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh016/lifo"
+        }
+      ],
+      "evidence_doc_ids": [
+        "cobalt",
+        "quasardb"
+      ],
+      "distractor_doc_ids": [
+        "cobalt-storage",
+        "lifo",
+        "fairqueue"
+      ]
+    },
+    {
+      "case_id": "mh017",
+      "domain": "materials",
+      "question": "What corrosion-rate reduction was measured for the treatment applied to the fastener specified in the Tidal bridge?",
+      "answer": "ZincSeal reduced corrosion rate by 43 percent on F9 fasteners.",
+      "hop_count": 3,
+      "subquestions": [
+        "Which fastener is specified in the Tidal bridge?",
+        "Which treatment was applied to the F9 fastener?",
+        "What corrosion-rate reduction did ZincSeal achieve?"
+      ],
+      "documents": [
+        {
+          "doc_id": "tidal",
+          "title": "Tidal Bridge Fastener Specification",
+          "snippet": "The Tidal bridge specifies the F9 fastener.",
+          "aliases": [
+            "tidal",
+            "f9",
+            "fastener"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh017/tidal"
+        },
+        {
+          "doc_id": "f9",
+          "title": "F9 Surface Treatment Experiment",
+          "snippet": "Researchers applied ZincSeal treatment to F9 fasteners.",
+          "aliases": [
+            "f9",
+            "zincseal",
+            "treatment"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh017/f9"
+        },
+        {
+          "doc_id": "zincseal",
+          "title": "ZincSeal Corrosion Results",
+          "snippet": "ZincSeal reduced corrosion rate by 43 percent on F9 fasteners.",
+          "aliases": [
+            "zincseal",
+            "corrosion",
+            "43"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh017/zincseal"
+        },
+        {
+          "doc_id": "tidal-load",
+          "title": "Tidal Bridge Load Test",
+          "snippet": "Tidal bridge load capacity rose 7 percent.",
+          "aliases": [
+            "tidal",
+            "treatment",
+            "corrosion"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh017/tidal-load"
+        },
+        {
+          "doc_id": "alumseal",
+          "title": "AlumSeal Corrosion Test",
+          "snippet": "AlumSeal reduced corrosion by 20 percent on aluminum.",
+          "aliases": [
+            "alumseal",
+            "corrosion",
+            "43"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh017/alumseal"
+        }
+      ],
+      "evidence_doc_ids": [
+        "tidal",
+        "f9",
+        "zincseal"
+      ],
+      "distractor_doc_ids": [
+        "tidal-load",
+        "alumseal"
+      ]
+    },
+    {
+      "case_id": "mh018",
+      "domain": "public-health",
+      "question": "Which clinic network adopted the guideline developed at Northgate University?",
+      "answer": "The CareLink clinic network adopted the G4 guideline.",
+      "hop_count": 2,
+      "subquestions": [
+        "Which guideline was developed at Northgate University?",
+        "Which clinic network adopted the G4 guideline?"
+      ],
+      "documents": [
+        {
+          "doc_id": "northgate",
+          "title": "Northgate Screening Guideline",
+          "snippet": "Northgate University developed the G4 screening guideline.",
+          "aliases": [
+            "northgate",
+            "g4",
+            "guideline"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh018/northgate"
+        },
+        {
+          "doc_id": "carelink",
+          "title": "CareLink Guideline Adoption",
+          "snippet": "The CareLink clinic network adopted the G4 guideline.",
+          "aliases": [
+            "carelink",
+            "g4",
+            "clinic"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh018/carelink"
+        },
+        {
+          "doc_id": "s2",
+          "title": "S2 Screening Protocol Trial",
+          "snippet": "The S2 protocol reduced missed cases by 24 percent at CareLink.",
+          "aliases": [
+            "s2",
+            "carelink",
+            "24"
+          ],
+          "channels": [
+            "academic",
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh018/s2"
+        },
+        {
+          "doc_id": "g4-cost",
+          "title": "G4 Guideline Cost Study",
+          "snippet": "G4 reduced appointment costs by 3 percent.",
+          "aliases": [
+            "g4",
+            "screening",
+            "missed"
+          ],
+          "channels": [
+            "academic"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh018/g4-cost"
+        },
+        {
+          "doc_id": "s1",
+          "title": "S1 Screening Baseline",
+          "snippet": "S1 reduced missed cases by 8 percent in another network.",
+          "aliases": [
+            "s1",
+            "screening",
+            "24"
+          ],
+          "channels": [
+            "web"
+          ],
+          "authors": "Fixture Research Group",
+          "year": 2024,
+          "venue": "Journal of Multi-Hop Systems",
+          "url": "https://research.example/mh018/s1"
+        }
+      ],
+      "evidence_doc_ids": [
+        "northgate",
+        "carelink"
+      ],
+      "distractor_doc_ids": [
+        "g4-cost",
+        "s1",
+        "s2"
+      ]
+    }
+  ]
+}
