@@ -234,6 +234,13 @@ class TestDaemonForkFlow:
     async def daemon(self, socket_path, tmp_path, monkeypatch):
         # FUSION_OUT_DIR keeps evidence/spans off the user's real home dir.
         monkeypatch.setenv("FUSION_OUT_DIR", str(tmp_path / "out"))
+        project_dir = tmp_path / "project"
+        (project_dir / ".fusion-agent-studio").mkdir(parents=True)
+        (project_dir / ".fusion-agent-studio" / "CONTEXT.md").write_text(
+            "Fork test project context", encoding="utf-8"
+        )
+        monkeypatch.setenv("FUSION_PROJECT_DIR", str(project_dir))
+        monkeypatch.setenv("FUSION_STUDIO_HOME", str(tmp_path / "studio-home"))
         from agent_runtime.daemon_server import DaemonServer
 
         d = DaemonServer(
