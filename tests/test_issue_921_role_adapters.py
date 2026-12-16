@@ -136,6 +136,23 @@ async def test_arxiv_search_bounds_query_and_parses_canonical_hits():
 
 
 @pytest.mark.asyncio
+async def test_arxiv_http_entry_ids_normalized_to_canonical_https():
+    # arXiv's Atom feed serves <id>http://arxiv.org/abs/...</id> for many
+    # entries; the parser must normalize the scheme, not drop the hit.
+    feed = ATOM.replace("https://arxiv.org/abs/2401.12345v2", "http://arxiv.org/abs/2401.12345v2")
+    request = httpx.Request("GET", "https://export.arxiv.org/api/query")
+    response = httpx.Response(200, text=feed, request=request)
+    http = RecordingHttpClient(response=response)
+    search = ArxivSearchTool(client=http)
+
+    hits = await search.search_academic("grounded agents", max_results=5)
+
+    assert len(hits) == 1
+    assert hits[0].url == "https://arxiv.org/abs/2401.12345v2"
+    assert hits[0].arxiv_id == "2401.12345"
+
+
+@pytest.mark.asyncio
 async def test_arxiv_web_search_uses_same_verified_source_transport():
     request = httpx.Request("GET", "https://export.arxiv.org/api/query")
     http = RecordingHttpClient(response=httpx.Response(200, text=ATOM, request=request))
