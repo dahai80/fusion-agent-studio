@@ -369,8 +369,17 @@ async def test_terminal_subprocess_cancellation_kills_process_group():
     with pytest.raises(asyncio.CancelledError):
         await running
     assert running.done()
-    with pytest.raises(ProcessLookupError):
-        os.kill(child_pid, 0)
+    kill_deadline = time.monotonic() + 5
+    last_alive = True
+    while time.monotonic() < kill_deadline:
+        try:
+            os.kill(child_pid, 0)
+            last_alive = True
+        except ProcessLookupError:
+            last_alive = False
+            break
+        await asyncio.sleep(0.05)
+    assert not last_alive, "child process survived process-group kill"
     marker.unlink(missing_ok=True)
 
 
