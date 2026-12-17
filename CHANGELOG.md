@@ -22,6 +22,8 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+- fix: `/health` (and `env.health_check` probes) now distinguish gateway auth rejection from an unreachable server and return a `remediation` hint (`FUSION_GATEWAY_API_KEY` / `shell.gateway_admin_key`) when the configured credential is rejected, instead of reporting a bare `degraded`. / 健康探针区分网关鉴权拒绝与服务不可达，凭据被拒时返回修复指引。
+
 - fix: `teams.status` on an unregistered team that still has durable task-store work (e.g. the default queue) now reports that work honestly (`registered=false` + durable pending/running/total/recent_failures counts) instead of failing with `team_not_registered` every poll cycle; truly unknown teams keep the typed error. / 未注册但存在持久任务工作的团队，`teams.status` 返回诚实降级状态而非轮询报错；完全未知团队保留类型化错误。
 
 - breaking: `MCPRegistry.unregister_server` is now `async` — library callers must `await` it; the `mcp.unregister_server` RPC response shape is unchanged. / `MCPRegistry.unregister_server` 改为异步，库调用方需 `await`；RPC 响应形状不变。

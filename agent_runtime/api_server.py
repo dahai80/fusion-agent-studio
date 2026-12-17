@@ -530,18 +530,35 @@ async def health():
     # reachability probe, so ok was still reported while MLX was down, causing
     # load balancer/monitoring misrouting. Now probes the daemon gateway MLX
     # reachability and degrades when unreachable.
+    # Issue #924: auth rejection (gateway client key missing/invalid) is
+    # distinguished from an unreachable server so operators see the fix.
     mlx_reachable = False
-    if _daemon is not None and hasattr(_daemon, "_check_mlx_health"):
-        try:
-            mlx_reachable = await _daemon._check_mlx_health()
-        except Exception as e:
-            logger.warning("/health MLX probe failed: %s", e)
-    return {
+    detail = ""
+    if _daemon is not None:
+        if hasattr(_daemon, "_check_mlx_health_detail"):
+            try:
+                mlx_reachable, detail = await _daemon._check_mlx_health_detail()
+            except Exception as e:
+                logger.warning("/health MLX probe failed: %s", e)
+        elif hasattr(_daemon, "_check_mlx_health"):
+            try:
+                mlx_reachable = await _daemon._check_mlx_health()
+            except Exception as e:
+                logger.warning("/health MLX probe failed: %s", e)
+    payload = {
         "status": "ok" if mlx_reachable else "degraded",
         "mlx_reachable": mlx_reachable,
         "version": _app_version(),
         "persistence": "sqlite",
     }
+    if not mlx_reachable and detail:
+        payload["detail"] = detail
+        if detail == "auth_rejected":
+            payload["remediation"] = (
+                "gateway rejected the credential: set FUSION_GATEWAY_API_KEY or "
+                "shell.gateway_admin_key to a gateway-issued client key, then restart"
+            )
+    return payload
 
 
 @app.get("/metrics")
