@@ -1,6 +1,6 @@
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from starlette.testclient import TestClient
@@ -55,7 +55,10 @@ def _start_upstream():
         def log_message(self, *args):
             return None
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+    # ThreadingHTTPServer: HTTP/1.1 keep-alive connections must not block
+    # the accept loop, or shutdown() waits forever under full-suite timing.
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_port}/v1"
 
