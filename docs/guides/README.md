@@ -45,6 +45,7 @@ source_of_truth:
 | 13 | [CLI 与 TypeScript SDK](./13-cli-and-sdk.md) | `fusion-agent submit/resume/list`、沙箱选择、TS SDK 与 web 接入 |
 | 14 | [集群运维与可观测](./14-cluster-observability.md) | #583 集群面板 / 可观测页 / 会话 fork 注入 |
 | 17 | [Evidence-driven correction](./17-evidence-correction.md) | Single-pass advisory verification and bounded deterministic correction episodes |
+| 18 | [Role HTTP service](./18-role-http.md) | Authenticated async researcher/editor/patch/visual-qa runs with polling and canonical results |
 
 ## 通用约定（所有文档共用）
 
