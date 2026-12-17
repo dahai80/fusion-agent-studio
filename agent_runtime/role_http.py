@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -272,7 +273,7 @@ def _validate_visual_payload(payload: dict[str, Any], trace_id: str) -> None:
             )
 
 
-def _build_run_gateway(base_gateway: Any) -> Any:
+def _build_run_gateway(base_gateway: Any, _role_model_override: str = "") -> Any:
     # Each role run executes on its own worker-thread event loop. A shared
     # FusionMLXClient caches one httpx.AsyncClient bound to the first loop;
     # reusing it from a later loop fails with "Event loop is closed" once the
@@ -283,7 +284,8 @@ def _build_run_gateway(base_gateway: Any) -> Any:
     from agent_runtime.llm_gateway import LLMGateway
     from server.fusion_mlx_client import FusionMLXClient
 
-    gateway = LLMGateway(default_model=getattr(base_gateway, "_default_model", ""))
+    default_model = _role_model_override or str(getattr(base_gateway, "_default_model", "") or "")
+    gateway = LLMGateway(default_model=default_model)
     client = getattr(base_gateway, "_default_client", None)
     if client is not None:
         gateway.set_default_client(
@@ -303,7 +305,12 @@ def _spawn_execution(store: Any, task_id: str, role: str, payload: dict[str, Any
     # request cycles where per-request loops would cancel create_task jobs.
     def runner() -> None:
         try:
-            gateway = _build_run_gateway(_deps.gateway_getter() if _deps else None)
+            override = ""
+            if role == "visual-qa":
+                override = os.environ.get("FUSION_ROLE_VQA_MODEL", "").strip()
+            gateway = _build_run_gateway(
+                _deps.gateway_getter() if _deps else None, _role_model_override=override
+            )
             asyncio.run(_execute_role_task(store, task_id, role, payload, gateway))
         except Exception:
             logger.exception("role run %s (%s) executor crashed", task_id, role)
