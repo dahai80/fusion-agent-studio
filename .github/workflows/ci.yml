@@ -192,6 +192,12 @@ jobs:
         if: needs.changes.outputs.python == 'true'
         run: python tests/proof/prove_worker_pool.py
 
+      # #921: role HTTP contract — 202 + durable pre-claim, polling, trace
+      # echo, structured error envelopes (offline stub gateway).
+      - name: Proof 13 — role HTTP contract (submit/poll/trace/errors)
+        if: needs.changes.outputs.python == 'true'
+        run: python tests/proof/prove_role_http.py
+
   # #327: web UI — typecheck + build the union-web shell module. Self-contained:
   # @fusion/web-ui and @fusion/web-sdk are vendored in web/vendor/@fusion (no
   # registry/network fetch beyond bun + vite themselves).
