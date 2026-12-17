@@ -44,6 +44,9 @@ async def _rpc(daemon, method, params=None):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     root = tmp_path / "studio-home"
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
     monkeypatch.setenv("FUSION_AGENT_STUDIO_HOME", str(root))
     monkeypatch.setenv("FUSION_STUDIO_HOME", str(root))
     return root

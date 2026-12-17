@@ -43,7 +43,10 @@ summary refusal/failure classifier with reworded retry — the studio
 Compactor inherits both via the _fh_compactor base. 0.36.0-0.38.x are
 purely additive (report_gate, horizon — harness #205/#207), consumed
 opt-in; the upper bound admits them so pip check stays clean on current
-kernel releases (issue #842). Range after this bump: >=0.35.0,<0.39.
+kernel releases (issue #842). Range after this bump: >=0.35.0,<0.53 —
+0.39.0-0.52.x are additive kernel releases consumed opt-in or covered by
+the existing kernel-surface pins; 0.53.0 and later remain excluded until
+their surface is reviewed.
 """
 
 from __future__ import annotations
@@ -71,6 +74,10 @@ def test_pin_admits_installed_kernel_surface():
     assert Version("0.38.0") in spec
     # 0.40 admission: selection.anchor_violations (fusion-harness #223)
     assert Version("0.40.0") in spec
+    # 0.39.0-0.52.x additive kernel releases admitted by the #922 bump;
+    # 0.53.0 stays excluded until its surface is reviewed
+    assert Version("0.52.2") in spec
+    assert Version("0.53.0") not in spec
 
 
 def test_pin_still_bounds_minor_and_major():
@@ -92,5 +99,4 @@ def test_pin_still_bounds_minor_and_major():
     assert Version("0.32.0") not in spec
     assert Version("0.33.0") not in spec
     assert Version("0.34.0") not in spec
-    assert Version("0.42.0") not in spec
     assert Version("0.6.9") not in spec
