@@ -22,6 +22,8 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+- fix: `teams.status` on an unregistered team that still has durable task-store work (e.g. the default queue) now reports that work honestly (`registered=false` + durable pending/running/total/recent_failures counts) instead of failing with `team_not_registered` every poll cycle; truly unknown teams keep the typed error. / 未注册但存在持久任务工作的团队，`teams.status` 返回诚实降级状态而非轮询报错；完全未知团队保留类型化错误。
+
 - breaking: `MCPRegistry.unregister_server` is now `async` — library callers must `await` it; the `mcp.unregister_server` RPC response shape is unchanged. / `MCPRegistry.unregister_server` 改为异步，库调用方需 `await`；RPC 响应形状不变。
 - fix: `daemon.stop()` now disconnects idle UDS peers, suppresses MLX re-attach respawn during shutdown, and drains cron iteration persistence before closing the cron SQLite connection; the E9 `WorkerPool` derives default workspaces from `studio_home()` so `FUSION_AGENT_STUDIO_HOME` redirection is honored. / `daemon.stop()` 关停时断开空闲 UDS 连接、抑制 MLX 重连 worker 在关停期重生，并在关闭 cron SQLite 前等待迭代持久化完成；E9 `WorkerPool` 默认工作区改用 `studio_home()`，尊重 `FUSION_AGENT_STUDIO_HOME`。
 
