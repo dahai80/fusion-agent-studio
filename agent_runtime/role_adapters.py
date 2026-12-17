@@ -119,9 +119,32 @@ class GatewayStructuredClient:
             usage = getattr(response, "usage", {})
             message = usage.get("error", "Model generation failed") if isinstance(usage, dict) else "Model generation failed"
             logger.error("Role structured generation failed: %s", message)
-            raise RoleValidationError("MODEL_TRANSPORT_ERROR", str(message))
+            text = str(message)
+            if "does not support image" in text or "does not support image, video, or audio" in text:
+                raise RoleValidationError(
+                    "MODEL_UNSUPPORTED_MODALITY",
+                    "The configured role model does not accept image input; point visual-qa at a vision-capable model",
+                )
+            raise RoleValidationError("MODEL_TRANSPORT_ERROR", text)
         content = getattr(response, "content", "")
-        result = _parse_object_json(content)
+        try:
+            result = _parse_object_json(content)
+        except RoleValidationError as exc:
+            # Complex json_schema grammars can make constrained decoding return
+            # zero tokens (empty content with finish=stop). Retry once without
+            # response_format so the run can still produce valid JSON.
+            logger.warning(
+                "Role structured output invalid under response_format (%s); retrying without grammar",
+                exc.code,
+            )
+            retry_kwargs = {key: value for key, value in kwargs.items() if key != "response_format"}
+            response = await self._gateway.chat(messages, **retry_kwargs)
+            if getattr(response, "finish_reason", "") == "error":
+                usage = getattr(response, "usage", {})
+                message = usage.get("error", "Model generation failed") if isinstance(usage, dict) else "Model generation failed"
+                logger.error("Role structured retry failed: %s", message)
+                raise RoleValidationError("MODEL_TRANSPORT_ERROR", str(message)) from exc
+            result = _parse_object_json(getattr(response, "content", ""))
         tokens = _usage_total(getattr(response, "usage", {}))
         logger.info("Role structured generation completed tokens=%d", tokens)
         return result, tokens

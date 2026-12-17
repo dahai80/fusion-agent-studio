@@ -194,3 +194,80 @@ async def test_arxiv_transport_failure_is_explicit():
         await search.search_academic("agents")
 
     assert exc_info.value.code == "SEARCH_TRANSPORT_ERROR"
+
+
+class _SchemaSensitiveGateway:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def chat(self, messages, **kwargs):
+        self.calls.append(kwargs)
+        if "response_format" in kwargs:
+            return GatewayResponse(
+                content="",
+                usage={"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10},
+            )
+        return GatewayResponse(
+            content='{"ok": true}',
+            usage={"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        )
+
+
+@pytest.mark.asyncio
+async def test_gateway_retries_without_response_format_when_constrained_output_empty():
+    # Complex json_schema grammars can make constrained decoding return zero
+    # tokens (empty content, finish=stop). The client must retry once without
+    # response_format so the run can still produce valid JSON.
+    gateway = _SchemaSensitiveGateway()
+    client = GatewayStructuredClient(gateway, model="role-model")
+
+    result, tokens = await client.generate_json(
+        system_prompt="system",
+        user_prompt="user",
+        json_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+    )
+
+    assert result == {"ok": True}
+    assert tokens == 30
+    assert len(gateway.calls) == 2
+    assert "response_format" in gateway.calls[0]
+    assert "response_format" not in gateway.calls[1]
+
+
+@pytest.mark.asyncio
+async def test_gateway_retry_exhaustion_raises_model_output_invalid():
+    gateway = RecordingGateway(content="not json at all")
+    client = GatewayStructuredClient(gateway)
+
+    with pytest.raises(RoleValidationError) as exc_info:
+        await client.generate_json(
+            system_prompt="system",
+            user_prompt="user",
+            json_schema={"type": "object"},
+        )
+
+    assert exc_info.value.code == "MODEL_OUTPUT_INVALID"
+    assert len(gateway.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_gateway_maps_unsupported_modality_transport_error():
+    class ModalityErrorGateway:
+        async def chat(self, messages, **kwargs):
+            return GatewayResponse(
+                content="",
+                usage={"error": "Model 'text-only' does not support image, video, or audio inputs."},
+                finish_reason="error",
+            )
+
+    client = GatewayStructuredClient(ModalityErrorGateway())
+
+    with pytest.raises(RoleValidationError) as exc_info:
+        await client.generate_structured(
+            system_prompt="vision contract",
+            user_text="inspect slide",
+            image_b64="iVBORw0KGgoAAAANSUhEUg==",
+            json_schema={"type": "object"},
+        )
+
+    assert exc_info.value.code == "MODEL_UNSUPPORTED_MODALITY"
