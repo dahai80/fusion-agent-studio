@@ -9,12 +9,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from fusion_contracts import RawSearchHit
+
 from agent_runtime.research_ablation import (
     build_decomposed_pool,
     citation_metrics,
-    decompose_query,
 )
-from fusion_contracts import RawSearchHit
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("prove_research_ablation")
