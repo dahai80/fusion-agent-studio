@@ -339,3 +339,60 @@ def test_status_endpoint_reports_lifecycle_and_trace(env):
     _wait_terminal(c, run_id)
     done = c.get(f"/v1/roles/runs/{run_id}", headers=_headers()).json()
     assert done["status"] == "completed"
+
+
+def test_build_run_gateway_applies_role_model_override(monkeypatch):
+    from types import SimpleNamespace
+
+    base = SimpleNamespace(_default_model="text-model", _default_client=None)
+    monkeypatch.setenv("FUSION_ROLE_VQA_MODEL", "vision-model")
+
+    vqa = role_http._build_run_gateway(base, _role_model_override="vision-model")
+    assert getattr(vqa, "_default_model", "") == "vision-model"
+
+    plain = role_http._build_run_gateway(base, _role_model_override="")
+    assert getattr(plain, "_default_model", "") == "text-model"
+
+
+def test_visual_qa_run_uses_vision_model_override(env, monkeypatch):
+    store, flag, _secret = env
+    captured: dict = {}
+
+    async def runner(gateway, payload):
+        captured["model"] = str(getattr(gateway, "_default_model", ""))
+        return {"slide_assessments": {}, "total_tokens": 1}
+
+    role_http._ROLE_RUNNERS["visual-qa"] = runner
+    monkeypatch.setenv("FUSION_ROLE_VQA_MODEL", "vision-model")
+    c = _client()
+    resp = c.post(
+        "/v1/roles/visual-qa/runs",
+        json={"slides": [{"slide_id": "s1", "image_b64": PNG_B64}]},
+        headers=_headers(),
+    )
+    assert resp.status_code == 202, resp.text
+    result = _wait_terminal(c, resp.json()["run_id"])
+    assert result["status"] == "completed"
+    assert captured["model"] == "vision-model"
+
+
+def test_visual_qa_run_without_override_keeps_default_model(env, monkeypatch):
+    store, flag, _secret = env
+    monkeypatch.delenv("FUSION_ROLE_VQA_MODEL", raising=False)
+    captured: dict = {}
+
+    async def runner(gateway, payload):
+        captured["model"] = str(getattr(gateway, "_default_model", ""))
+        return {"slide_assessments": {}, "total_tokens": 1}
+
+    role_http._ROLE_RUNNERS["visual-qa"] = runner
+    c = _client()
+    resp = c.post(
+        "/v1/roles/visual-qa/runs",
+        json={"slides": [{"slide_id": "s1", "image_b64": PNG_B64}]},
+        headers=_headers(),
+    )
+    assert resp.status_code == 202, resp.text
+    result = _wait_terminal(c, resp.json()["run_id"])
+    assert result["status"] == "completed"
+    assert captured["model"] == "test-model"
