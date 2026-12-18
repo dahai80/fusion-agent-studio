@@ -5450,6 +5450,13 @@ class DaemonServer:
         task.metadata["cancelled_by_wakeup"] = wake_id
 
     async def _check_mlx_health(self) -> bool:
+        ok, _reason = await self._check_mlx_health_detail()
+        return ok
+
+    async def _check_mlx_health_detail(self) -> tuple[bool, str]:
+        # Issue #924: a 401 from a gateway path with a missing/invalid client
+        # key is a different failure than an unreachable server; classify it
+        # so /health can point the operator at the credential remediation.
         try:
             import httpx
 
@@ -5465,12 +5472,18 @@ class DaemonServer:
             # peer_notify/session_store).
             async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 resp = await client.get(f"{base_url}/models", headers=headers)
-                return resp.status_code == 200
+                if resp.status_code == 200:
+                    return True, "ok"
+                if resp.status_code in (401, 403):
+                    logger.debug("MLX health probe auth-rejected status=%d", resp.status_code)
+                    return False, "auth_rejected"
+                logger.debug("MLX health probe unexpected status=%d", resp.status_code)
+                return False, f"http_{resp.status_code}"
         except Exception as e:
-            # Audit M-2: all health check failures (401/refused/DNS/timeout) uniformly return False, so
+            # Audit M-2: all health check failures (refused/DNS/timeout) uniformly return False, so
             # ops cannot tell "server down" vs "key rotated" vs "network partition". Log the reason at debug level for diagnosability.
             logger.debug("MLX health check failed (%s): %s", type(e).__name__, e)
-            return False
+            return False, "unreachable"
 
     async def _list_mlx_models(self) -> list[dict[str, Any]]:
         try:
