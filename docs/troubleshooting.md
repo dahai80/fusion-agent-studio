@@ -43,9 +43,9 @@ English: setproctitle rewrites argv on macOS; start.sh matches both `agent_runti
 
 ### 4. socket 残留 / stale socket
 
-中文：崩溃后 `/tmp/fusion-studio.sock` 可能残留。start.sh start 会自动 `rm -f`；手动清理：`rm -f /tmp/fusion-studio.sock`。生产建议用 `FUSION_SOCKET_DIR` 私有目录（0700）避免 /tmp TOCTOU（#209）。
+中文：崩溃后 `/tmp/fusion-studio.sock` 可能残留。start.sh start 会自动 `rm -f`；手动清理：`rm -f /tmp/fusion-studio.sock`。生产建议用 `FUSION_SOCKET_DIR` 私有目录（0700）避免 /tmp TOCTOU（#209）；自定义绝对路径用 `FUSION_STUDIO_SOCKET`（#937）。
 
-English: a crashed run can leave `/tmp/fusion-studio.sock` behind. start.sh start removes it automatically; manual cleanup: `rm -f /tmp/fusion-studio.sock`. For production, use `FUSION_SOCKET_DIR` private dir (0700) to avoid /tmp TOCTOU (#209).
+English: a crashed run can leave `/tmp/fusion-studio.sock` behind. start.sh start removes it automatically; manual cleanup: `rm -f /tmp/fusion-studio.sock`. For production, use `FUSION_SOCKET_DIR` private dir (0700) to avoid /tmp TOCTOU (#209); for a custom absolute path set `FUSION_STUDIO_SOCKET` (#937).
 
 ### 5. 401 / 认证失败
 

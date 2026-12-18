@@ -109,6 +109,7 @@ cron 定时任务依赖 daemon 常驻——daemon 被关停后没人拉起，定
 | 变量 | 默认 | 作用 |
 |------|------|------|
 | `FUSION_STUDIO_SOCKET` | （空） | 完整 socket 路径，最高优先级覆盖 |
+| `FUSION_STUDIO_SOCKET` | （空） | 显式 socket 全路径，优先级最高（#937） |
 | `FUSION_SOCKET_DIR` | （空） | 私有目录（`0700`），socket 置其下，防 `/tmp` 竞态 |
 | `FUSION_SAFETY_LEVEL` | `L2` | 安全等级：L1 自动 / L2 预览 / L3 人工审批 |
 | `FUSION_SAFETY_INJECTION` | `1` | 注入检测开关（14 模式正则） |
