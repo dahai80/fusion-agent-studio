@@ -37,6 +37,7 @@ class ApiKeyConfig:
             "id": self.id,
             "name": self.name,
             "key_prefix": self.key_prefix,
+            "key_hash": self.key_hash,
             "permissions": self.permissions,
             "allowed_agent_ids": self.allowed_agent_ids,
             "ip_whitelist": self.ip_whitelist,
@@ -126,13 +127,10 @@ class ApiKeyManager:
             return
         self._keys = existing
         try:
-            self.index_path.parent.mkdir(parents=True, exist_ok=True)
-            os.chmod(self.index_path.parent, 0o700)
-            with open(self.index_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    [c.to_dict() for c in self._keys.values()], f, ensure_ascii=False, indent=2
-                )
-            os.chmod(self.index_path, 0o600)
+            # Issue #935: persist through _persist_index — an inline to_dict()
+            # dump drops key_hash (serializer parity), invalidating every key
+            # after the merge.
+            self._persist_index()
             logger.info(
                 "migrated %d legacy apikey entries from %s to %s", added, legacy, self.index_path
             )
