@@ -344,6 +344,20 @@ class ResearcherAgent:
         clean_sections: list[dict[str, Any]] = []
 
         for sec in raw_dossier.get("sections", []):
+            # #921 retry path: when the structured-output grammar is dropped,
+            # the free-form model may omit required per-section fields.
+            # Skip such sections (logged) instead of crashing the whole run.
+            if not isinstance(sec, dict):
+                logger.warning("dossier section skipped: not an object (%s)", type(sec).__name__)
+                continue
+            if not sec.get("section_id") or not sec.get("title") or not sec.get("facet"):
+                logger.warning(
+                    "dossier section skipped: missing required fields (section_id=%r facet=%r title=%r)",
+                    sec.get("section_id"),
+                    sec.get("facet"),
+                    sec.get("title"),
+                )
+                continue
             content = str(sec.get("content", ""))
 
             def _keep_only_verified(match: re.Match[str]) -> str:
