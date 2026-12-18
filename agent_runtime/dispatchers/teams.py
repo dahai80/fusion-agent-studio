@@ -1161,10 +1161,61 @@ class TeamsDispatcher(SubDispatcher):
 
     # ---------- lifecycle + status ----------
 
+    def _durable_team_status(self, params: dict) -> dict | None:
+        # Issue #925: durable TaskStore view for a team the teams.* registry
+        # does not know. Returns None when no durable work exists so the
+        # typed team_not_registered error is preserved.
+        import time as _time
+
+        from ..task_store import TASK_STATUS_FAILED, TASK_STATUS_PENDING, TASK_STATUS_RUNNING
+
+        name = str(params.get("team", "default") or "default")
+        try:
+            store = self._daemon._get_task_store()
+            tasks = store.list(team=name, limit=0)
+        except Exception as exc:
+            logger.warning("teams.status durable fallback failed team=%s err=%s", name, exc)
+            return None
+        if not tasks:
+            return None
+        now = _time.time()
+        recent_failures = sum(
+            1
+            for t in tasks
+            if t.get("status") == TASK_STATUS_FAILED
+            and (now - float(t.get("updated_at", 0) or 0)) <= 86400
+        )
+        return {
+            "status": "ok",
+            "team": name,
+            "registered": False,
+            "lifecycle": "UNREGISTERED",
+            "members": {},
+            "durable_tasks": {
+                "pending": sum(1 for t in tasks if t.get("status") == TASK_STATUS_PENDING),
+                "running": sum(1 for t in tasks if t.get("status") == TASK_STATUS_RUNNING),
+                "total": len(tasks),
+                "recent_failures": recent_failures,
+            },
+            "message": (
+                "team has durable task-store work but no teams.* registration; "
+                "register it via teams.register to manage members and board"
+            ),
+        }
+
     async def _handle_status(self, params: dict) -> dict:
         try:
             team_rt = self._require_team(params)
         except Exception as e:
+            # Issue #925: a team with durable TaskStore work (e.g. the default
+            # queue) but no teams.* registration is not an error — the GUI
+            # health poller hits this every cycle and the repeated
+            # team_not_registered warnings are noise. Report the durable work
+            # honestly with registered=false; truly unknown teams keep the
+            # typed error below.
+            durable = self._durable_team_status(params)
+            if durable is not None:
+                return durable
             return self._error(e)
         d = team_rt.definition
         tasks = {
