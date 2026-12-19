@@ -28,6 +28,7 @@ English: configuration comes from three places: environment variables (runtime),
 | Variable | Default (verified) | Purpose (zh/en) |
 | --- | --- | --- |
 | FUSION_STUDIO_SOCKET | unset (uses /tmp/fusion-studio.sock) | UDS 完整路径 / full UDS socket path |
+| FUSION_STUDIO_SOCKET | unset | 显式 socket 全路径，最高优先级 / explicit socket full path, highest precedence (#937) |
 | FUSION_SOCKET_DIR | unset | 私有 socket 目录（0700），优于 /tmp / private socket dir (0700), beats /tmp |
 | FUSION_ENABLE_WS | 0 | WebSocket 事件开关 / WebSocket events switch |
 | FUSION_WS_PORT | 11433 | WS 端口 / WS port |

@@ -24,6 +24,7 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 - fix: `/health` (and `env.health_check` probes) now distinguish gateway auth rejection from an unreachable server and return a `remediation` hint (`FUSION_GATEWAY_API_KEY` / `shell.gateway_admin_key`) when the configured credential is rejected, instead of reporting a bare `degraded`. / 健康探针区分网关鉴权拒绝与服务不可达，凭据被拒时返回修复指引。
 
+- fix: the daemon now honors `FUSION_STUDIO_SOCKET` (explicit full UDS path, highest precedence) above `FUSION_SOCKET_DIR`, so callers resolving that env no longer dial a socket the daemon never bound (#937). / daemon 支持 `FUSION_STUDIO_SOCKET` 显式全路径（最高优先级），高于 `FUSION_SOCKET_DIR`。
 - fix: `teams.status` on an unregistered team that still has durable task-store work (e.g. the default queue) now reports that work honestly (`registered=false` + durable pending/running/total/recent_failures counts) instead of failing with `team_not_registered` every poll cycle; truly unknown teams keep the typed error. / 未注册但存在持久任务工作的团队，`teams.status` 返回诚实降级状态而非轮询报错；完全未知团队保留类型化错误。
 - fix: widen the `fusion-harness` pin to `>=0.35.0,<0.61` so the shared monorepo venv can install cowork's `fusion-harness>=0.55` (which ships `fusion_harness.gates` research/static/visual gates) without an agent-studio conflict (#926). / 放宽 fusion-harness 版本上限，兼容 cowork 0.55+ 的 gates 模块。
 

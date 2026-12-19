@@ -109,9 +109,15 @@ def _peer_uid_from_socket(sock) -> int | None:
 
 
 def _resolve_socket_path(default: str = SOCKET_PATH) -> str:
-    # #209: env FUSION_SOCKET_DIR opts into a private directory. When set, use <dir>/fusion-studio.sock
-    # with directory mode 0700 (root-cures the /tmp TOC-TOU). Unset keeps the /tmp/fusion-studio.sock default
-    # for downstream compatibility (fusion-cli etc.), hardened only by 0o600 + UID check. Non-breaking.
+    # #937: FUSION_STUDIO_SOCKET is an explicit full-path override — highest
+    # precedence so callers resolving that env never dial a path the daemon
+    # did not bind. #209: FUSION_SOCKET_DIR opts into a private directory
+    # (<dir>/fusion-studio.sock, dir 0700). Unset keeps the
+    # /tmp/fusion-studio.sock default for downstream compatibility
+    # (fusion-cli etc.), hardened only by 0o600 + UID check. Non-breaking.
+    explicit = os.environ.get("FUSION_STUDIO_SOCKET", "").strip()
+    if explicit:
+        return os.path.expanduser(explicit)
     socket_dir = os.environ.get("FUSION_SOCKET_DIR", "").strip()
     if not socket_dir:
         return default
