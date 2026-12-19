@@ -43,10 +43,11 @@ summary refusal/failure classifier with reworded retry — the studio
 Compactor inherits both via the _fh_compactor base. 0.36.0-0.38.x are
 purely additive (report_gate, horizon — harness #205/#207), consumed
 opt-in; the upper bound admits them so pip check stays clean on current
-kernel releases (issue #842). Range after this bump: >=0.35.0,<0.53 —
-0.39.0-0.52.x are additive kernel releases consumed opt-in or covered by
-the existing kernel-surface pins; 0.53.0 and later remain excluded until
-their surface is reviewed.
+kernel releases (issue #842). Range after the #922 bump: >=0.35.0,<0.53;
+issue #926 widened the upper bound to <0.61 because fusion-harness 0.55.0
+introduces the fusion_harness.gates module (research_gate / static_gate /
+visual_gate) that agent-studio consumes — 0.53.0-0.60.x additive kernel
+releases are admitted for shared-venv co-installability with cowork.
 """
 
 from __future__ import annotations
@@ -74,10 +75,13 @@ def test_pin_admits_installed_kernel_surface():
     assert Version("0.38.0") in spec
     # 0.40 admission: selection.anchor_violations (fusion-harness #223)
     assert Version("0.40.0") in spec
-    # 0.39.0-0.52.x additive kernel releases admitted by the #922 bump;
-    # 0.53.0 stays excluded until its surface is reviewed
+    # 0.39.0-0.52.x additive kernel releases admitted by the #922 bump
     assert Version("0.52.2") in spec
-    assert Version("0.53.0") not in spec
+    # 0.53.0+ admitted by the #926 widening to <0.61 (gates module)
+    assert Version("0.53.0") in spec
+    assert Version("0.55.0") in spec
+    assert Version("0.60.9") in spec
+    assert Version("0.61.0") not in spec
 
 
 def test_pin_still_bounds_minor_and_major():
