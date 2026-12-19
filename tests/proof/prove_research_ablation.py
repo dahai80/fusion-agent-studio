@@ -24,7 +24,31 @@ EVAL_SET = Path(__file__).resolve().parents[2] / "eval-sets" / "research_multi_h
 # Issue #913: the ablation runner compares the baseline single-pass retrieval
 # pool against the decomposed per-subquestion pool per eval item. Offline mode
 # (default, no FUSION_MLX_BASE_URL) uses deterministic stubs so the wiring and
-# metric math are proven without a model; live mode wires the real gateway.
+# metric math are proven without a model; live mode wires the real gateway and
+# real arXiv retrieval through research_ablation_live adapters.
+
+
+def _build_live_llm():
+    # Live mode: a production LLMGateway pinned at the local fusion-mlx
+    # endpoint, driven through the generate_json adapter. The API key resolves
+    # from the environment or the local fusion-mlx settings file in memory.
+    from agent_runtime.llm_gateway import LLMGateway
+    from agent_runtime.research_ablation_live import GatewayLLM
+    from server.fusion_mlx_client import FusionMLXClient
+
+    base_url = os.environ["FUSION_MLX_BASE_URL"].rstrip("/")
+    if not base_url.endswith("/v1"):
+        base_url = f"{base_url}/v1"
+    api_key = os.environ.get("FUSION_MLX_API_KEY", "")
+    if not api_key:
+        settings = Path.home() / ".fusion-mlx" / "settings.json"
+        if settings.exists():
+            api_key = json.loads(settings.read_text()).get("api_key", "")
+    model = os.environ.get("FUSION_ABLATION_MODEL", "")
+    client = FusionMLXClient(base_url=base_url, api_key=api_key, default_model=model)
+    gateway = LLMGateway(default_model=model)
+    gateway.set_default_client(client)
+    return GatewayLLM(gateway, model=model)
 
 
 class _StubLLM:
@@ -64,12 +88,20 @@ class _StubSearch:
         return hits[:max_results]
 
 
-async def run_item(item: dict) -> dict:
-    baseline_search = _StubSearch(item["evidence_urls"])
+async def run_item(item: dict, live: bool = False, llm=None) -> dict:
+    if live:
+        from agent_runtime.research_ablation_live import ArxivHTTPSearch
+
+        baseline_search = ArxivHTTPSearch()
+        treatment_search = ArxivHTTPSearch()
+        treatment_llm = llm
+    else:
+        baseline_search = _StubSearch(item["evidence_urls"])
+        treatment_search = _StubSearch(item["evidence_urls"])
+        treatment_llm = _StubLLM()
     baseline_pool = await baseline_search.search_academic(item["question"], max_results=5)
-    treatment_search = _StubSearch(item["evidence_urls"])
     treatment_pool = await build_decomposed_pool(
-        treatment_search, _StubLLM(), item["question"], per_subq_max=5
+        treatment_search, treatment_llm, item["question"], per_subq_max=5
     )
 
     def _pool_ids(hits):
@@ -99,9 +131,11 @@ async def main() -> int:
         for line in EVAL_SET.read_text().splitlines()
         if line.strip()
     ]
-    results = [await run_item(item) for item in items]
+    live = bool(os.environ.get("FUSION_MLX_BASE_URL"))
+    llm = _build_live_llm() if live else None
+    results = [await run_item(item, live=live, llm=llm) for item in items]
     report = {
-        "mode": "live" if os.environ.get("FUSION_MLX_BASE_URL") else "offline",
+        "mode": "live" if live else "offline",
         "eval_set": EVAL_SET.name,
         "items": results,
     }
@@ -111,11 +145,21 @@ async def main() -> int:
 
     assert len(results) == len(items), "every eval item must produce a result"
     for r in results:
-        assert r["treatment"]["pool_size"] >= r["baseline"]["pool_size"], (
-            f"{r['id']}: decomposed pool must not lose evidence coverage"
-        )
-        assert r["treatment"]["citation_recall"] >= r["baseline"]["citation_recall"] - 1e-9, (
-            f"{r['id']}: treatment recall must not regress"
+        # Live mode observes real retrieval: recall/precision against the
+        # curated evidence ids are reported for analysis, not gated — the
+        # arXiv API may legitimately rank different records. Offline mode
+        # keeps the deterministic non-regression gate on pool coverage.
+        if not live:
+            assert r["treatment"]["pool_size"] >= r["baseline"]["pool_size"], (
+                f"{r['id']}: decomposed pool must not lose evidence coverage"
+            )
+            assert r["treatment"]["citation_recall"] >= r["baseline"]["citation_recall"] - 1e-9, (
+                f"{r['id']}: treatment recall must not regress"
+            )
+        logger.info(
+            "%s mode=%s baseline_pool=%d treatment_pool=%d recall %.3f -> %.3f",
+            r["id"], report["mode"], r["baseline"]["pool_size"], r["treatment"]["pool_size"],
+            r["baseline"]["citation_recall"], r["treatment"]["citation_recall"],
         )
     logger.info("PROOF OK: research ablation harness wired, %d items verified", len(results))
     return 0
