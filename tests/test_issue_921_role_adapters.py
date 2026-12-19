@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -38,11 +40,11 @@ async def test_gateway_generate_json_sends_schema_and_counts_usage():
     call = gateway.calls[0]
     assert call["model"] == "role-model"
     assert call["temperature"] == 0.2
-    assert call["messages"] == [
-        {"role": "system", "content": "system contract"},
-        {"role": "user", "content": "user evidence"},
-    ]
-    assert call["response_format"]["json_schema"]["schema"] == schema
+    assert "response_format" not in call
+    assert call["messages"][0] == {"role": "system", "content": "system contract"}
+    user_content = call["messages"][1]["content"]
+    assert user_content.startswith("user evidence")
+    assert json.dumps(schema, ensure_ascii=False) in user_content
 
 
 @pytest.mark.asyncio
@@ -201,7 +203,7 @@ class _SchemaSensitiveGateway:
         self.calls: list[dict] = []
 
     async def chat(self, messages, **kwargs):
-        self.calls.append(kwargs)
+        self.calls.append({"messages": messages, **kwargs})
         if "response_format" in kwargs:
             return GatewayResponse(
                 content="",
@@ -215,9 +217,9 @@ class _SchemaSensitiveGateway:
 
 @pytest.mark.asyncio
 async def test_gateway_retries_without_response_format_when_constrained_output_empty():
-    # Complex json_schema grammars can make constrained decoding return zero
-    # tokens (empty content, finish=stop). The client must retry once without
-    # response_format so the run can still produce valid JSON.
+    # Upstream fusion-mlx#2004: grammar-constrained decoding can return zero
+    # tokens or hang on complex schemas. The client must never send
+    # response_format and must inject the schema into the prompt instead.
     gateway = _SchemaSensitiveGateway()
     client = GatewayStructuredClient(gateway, model="role-model")
 
@@ -229,9 +231,9 @@ async def test_gateway_retries_without_response_format_when_constrained_output_e
 
     assert result == {"ok": True}
     assert tokens == 30
-    assert len(gateway.calls) == 2
-    assert "response_format" in gateway.calls[0]
-    assert "response_format" not in gateway.calls[1]
+    assert len(gateway.calls) == 1
+    assert "response_format" not in gateway.calls[0]
+    assert json.dumps({"type": "object", "properties": {"ok": {"type": "boolean"}}}, ensure_ascii=False) in gateway.calls[0]["messages"][1]["content"]
 
 
 @pytest.mark.asyncio

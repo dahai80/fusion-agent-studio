@@ -102,19 +102,19 @@ class GatewayStructuredClient:
         temperature: float,
         seed: int | None = None,
     ) -> tuple[dict[str, Any], int]:
+        # Upstream fusion-mlx#2004: grammar-constrained decoding returns empty
+        # content or hangs on complex schemas. Skip response_format entirely
+        # and inject the schema into the prompt instead.
+        schema_messages = _with_schema_reminder(messages, json_schema)
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": temperature,
             "max_tokens": 4096,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "role_response", "strict": True, "schema": json_schema},
-            },
         }
         if seed is not None:
             kwargs["seed"] = seed
         logger.info("Role structured generation started model=%s", self._model or "default")
-        response = await self._gateway.chat(messages, **kwargs)
+        response = await self._gateway.chat(schema_messages, **kwargs)
         if getattr(response, "finish_reason", "") == "error":
             usage = getattr(response, "usage", {})
             message = usage.get("error", "Model generation failed") if isinstance(usage, dict) else "Model generation failed"
@@ -130,24 +130,53 @@ class GatewayStructuredClient:
         try:
             result = _parse_object_json(content)
         except RoleValidationError as exc:
-            # Complex json_schema grammars can make constrained decoding return
-            # zero tokens (empty content with finish=stop). Retry once without
-            # response_format so the run can still produce valid JSON.
             logger.warning(
-                "Role structured output invalid under response_format (%s); retrying without grammar",
+                "Role structured output invalid (%s); resampling once without grammar",
                 exc.code,
             )
-            retry_kwargs = {key: value for key, value in kwargs.items() if key != "response_format"}
-            response = await self._gateway.chat(messages, **retry_kwargs)
+            response = await self._gateway.chat(schema_messages, **kwargs)
             if getattr(response, "finish_reason", "") == "error":
                 usage = getattr(response, "usage", {})
                 message = usage.get("error", "Model generation failed") if isinstance(usage, dict) else "Model generation failed"
-                logger.error("Role structured retry failed: %s", message)
+                logger.error("Role structured resample failed: %s", message)
                 raise RoleValidationError("MODEL_TRANSPORT_ERROR", str(message)) from exc
             result = _parse_object_json(getattr(response, "content", ""))
         tokens = _usage_total(getattr(response, "usage", {}))
         logger.info("Role structured generation completed tokens=%d", tokens)
         return result, tokens
+
+
+def _with_schema_reminder(
+    messages: list[dict[str, Any]],
+    json_schema: dict[str, Any],
+) -> list[dict[str, Any]]:
+    required = sorted(json_schema.get("required", []))
+    props = sorted((json_schema.get("properties") or {}).keys())
+    reminder = (
+        "Emit a single JSON object only, "
+        "no markdown fences, no commentary. Required top-level keys: "
+        + ", ".join(required)
+        + ". Allowed top-level keys: "
+        + ", ".join(props)
+        + ". Honor every nested required field and enum value in this JSON Schema: "
+        + json.dumps(json_schema, ensure_ascii=False)
+    )
+    new_messages: list[dict[str, Any]] = []
+    inserted = False
+    for msg in messages:
+        if not inserted and msg.get("role") == "user":
+            content = msg.get("content")
+            if isinstance(content, str):
+                new_messages.append({"role": "user", "content": content + "\n\n" + reminder})
+            else:
+                new_messages.append(msg)
+                new_messages.append({"role": "user", "content": reminder})
+            inserted = True
+            continue
+        new_messages.append(msg)
+    if not inserted:
+        new_messages.append({"role": "user", "content": reminder})
+    return new_messages
 
 
 def _parse_object_json(content: Any) -> dict[str, Any]:
