@@ -938,7 +938,13 @@ class TeamsDispatcher(SubDispatcher):
             )
             msg_id = outcome.get("msg_id", "") if isinstance(outcome, dict) else ""
         except Exception as e:
-            return self._error(e)
+            err = self._error(e)
+            # #943: name the valid members so callers can self-correct when
+            # they address a non-member sender/recipient (e.g. the lead id).
+            rt = locals().get("team_rt")
+            if err.get("reason_code") == "member_unknown" and rt is not None:
+                err["valid_members"] = [m.name for m in rt.definition.members]
+            return err
         if not delivered:
             return {"status": "error", "message": "mailbox delivery failed (disk write)"}
         logger.info(
