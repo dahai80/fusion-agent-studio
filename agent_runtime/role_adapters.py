@@ -256,6 +256,115 @@ class ArxivSearchTool:
         return hits
 
 
+class McpRetrievalSearch:
+    # Issue #934: route researcher retrieval through cowork's
+    # `fusion_retrieval_search` MCP tool (privacy fence enforced cowork-side:
+    # tenant scope / internal_only / attachments force private-only with zero
+    # outbound public HTTP). Attachment texts are passed in `attachments`,
+    # never embedded in the query; `degraded_mode == "offline"` is surfaced
+    # so gate consumers can pass private-source citations with the
+    # degraded-quality flag.
+
+    RETRIEVAL_TOOL = "fusion_retrieval_search"
+    MAX_QUERY_CHARS = 2000
+    MAX_ATTACHMENTS = 20
+
+    def __init__(
+        self,
+        transport: Any,
+        *,
+        mode: str = "public",
+        tenant_id: str | None = None,
+        attachments: list[str] | None = None,
+    ) -> None:
+        if mode not in ("public", "private", "both"):
+            raise RoleValidationError(
+                "SEARCH_QUERY_INVALID", "retrieval mode must be public, private, or both", "mode"
+            )
+        self._transport = transport
+        self._mode = mode
+        self._tenant_id = (tenant_id or "").strip() or None
+        self._attachments = [a for a in (attachments or []) if a][: self.MAX_ATTACHMENTS]
+        self.last_degraded_mode = ""
+        logger.info(
+            "McpRetrievalSearch initialized mode=%s tenant=%s attachments=%d",
+            mode,
+            bool(self._tenant_id),
+            len(self._attachments),
+        )
+
+    async def search_academic(self, query: str, max_results: int = 5) -> list[RawSearchHit]:
+        return await self._search(query, max_results)
+
+    async def search_web(self, query: str, max_results: int = 5) -> list[RawSearchHit]:
+        return await self._search(query, max_results)
+
+    async def _search(self, query: str, max_results: int) -> list[RawSearchHit]:
+        normalized = query.strip()[: self.MAX_QUERY_CHARS]
+        if not normalized:
+            raise RoleValidationError("SEARCH_QUERY_INVALID", "Search query must not be empty", "query")
+        arguments: dict[str, Any] = {"query": normalized, "mode": self._mode}
+        if self._tenant_id:
+            arguments["tenant_id"] = self._tenant_id
+        if self._attachments:
+            arguments["attachments"] = self._attachments
+        logger.info("MCP retrieval search started mode=%s hits_cap=%d", self._mode, max_results)
+        try:
+            response = await self._transport.call_tool(self.RETRIEVAL_TOOL, arguments)
+        except Exception as exc:
+            logger.warning("MCP retrieval search transport failed: %s", exc)
+            raise RoleValidationError("SEARCH_TRANSPORT_ERROR", "retrieval MCP request failed") from exc
+        body = self._extract_result_text(response)
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.warning("MCP retrieval response parsing failed: %s", exc)
+            raise RoleValidationError("SEARCH_RESPONSE_INVALID", "retrieval MCP response is invalid") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
+            raise RoleValidationError("SEARCH_RESPONSE_INVALID", "retrieval MCP response has no hits list")
+        self.last_degraded_mode = str(payload.get("degraded_mode") or "")
+        hits: list[RawSearchHit] = []
+        for raw in payload["hits"][: max(1, int(max_results))]:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title") or "").strip()
+            url = str(raw.get("url") or "").strip()
+            snippet = str(raw.get("snippet") or "").strip()
+            if not title or not url or not snippet:
+                continue
+            hits.append(
+                RawSearchHit(
+                    title=title[:512],
+                    authors=str(raw.get("authors") or "")[:512],
+                    year=raw.get("year") if isinstance(raw.get("year"), int) else None,
+                    venue=str(raw.get("venue") or "")[:256],
+                    url=url[:1024],
+                    snippet=snippet[:4096],
+                    arxiv_id=str(raw.get("arxiv_id"))[:64] if raw.get("arxiv_id") else None,
+                )
+            )
+        logger.info(
+            "MCP retrieval search completed hits=%d degraded_mode=%s",
+            len(hits),
+            self.last_degraded_mode or "-",
+        )
+        return hits
+
+    @staticmethod
+    def _extract_result_text(response: Any) -> str:
+        content = response.get("content") if isinstance(response, dict) else None
+        if isinstance(content, list):
+            parts = [
+                item.get("text", "")
+                for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            ]
+            return "\n".join(p for p in parts if p)
+        if isinstance(response, dict) and isinstance(response.get("text"), str):
+            return response["text"]
+        return ""
+
+
 def _parse_arxiv_feed(root: ET.Element) -> list[RawSearchHit]:
     hits: list[RawSearchHit] = []
     for entry in root.findall(f"{{{ATOM_NS}}}entry"):
