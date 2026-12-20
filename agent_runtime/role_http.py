@@ -61,6 +61,8 @@ class SlideImageIn(BaseModel):
 class ResearcherRunRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     gap_queries: list[str] = Field(default_factory=list, max_length=20)
+    tenant_id: str | None = Field(default=None, max_length=128)
+    attachments: list[str] = Field(default_factory=list, max_length=20)
 
 
 # `schema` is the canonical cowork contract field name; alias a pydantic-safe
@@ -93,16 +95,49 @@ def _model_name(model: Any) -> str:
     return str(getattr(model, "_default_model", "") or "")
 
 
+def _annotate_offline_degradation(dossier: Any, search: Any) -> None:
+    # Issue #934: cowork's privacy fence went offline — private-source
+    # citations pass GATE_RESEARCH with the degraded-quality flag instead
+    # of failing the gate on missing public hits.
+    if getattr(search, "last_degraded_mode", "") != "offline" or not isinstance(dossier, dict):
+        return
+    dossier["degraded"] = True
+    dossier["degraded_mode"] = "offline"
+
+
+def _build_research_search(payload: dict[str, Any]) -> Any:
+    # Issue #934: when FUSION_RETRIEVAL_MCP_URL points at cowork's MCP
+    # server, route retrieval through `fusion_retrieval_search` (privacy
+    # fence enforced cowork-side); otherwise fall back to bounded arXiv.
+    from agent_runtime.role_adapters import McpRetrievalSearch
+
+    mcp_url = os.environ.get("FUSION_RETRIEVAL_MCP_URL", "").strip()
+    if not mcp_url:
+        return ArxivSearchTool()
+    from tools.mcp_tool import HTTPMCPTransport
+
+    tenant_id = (payload.get("tenant_id") or "").strip() or None
+    attachments = [str(a)[:8000] for a in (payload.get("attachments") or []) if a]
+    return McpRetrievalSearch(
+        HTTPMCPTransport(mcp_url),
+        mode="private" if tenant_id else "public",
+        tenant_id=tenant_id,
+        attachments=attachments,
+    )
+
+
 async def _run_researcher(gateway: Any, payload: dict[str, Any]) -> dict[str, Any]:
     from agent_runtime.researcher import ResearcherAgent
 
     if gateway is None:
         raise RoleValidationError("ROLE_GATEWAY_UNAVAILABLE", "Model gateway is not wired")
     client = GatewayStructuredClient(gateway, _model_name(gateway))
-    agent = ResearcherAgent(search_tool=ArxivSearchTool(), llm=client)
+    search = _build_research_search(payload)
+    agent = ResearcherAgent(search_tool=search, llm=client)
     dossier, tokens = await agent.run_researcher(
         payload["job_id"], payload["prompt"], payload.get("gap_queries") or None
     )
+    _annotate_offline_degradation(dossier, search)
     logger.info("role researcher run %s completed tokens=%d", payload["job_id"], tokens)
     return {"dossier": dossier, "total_tokens": tokens}
 

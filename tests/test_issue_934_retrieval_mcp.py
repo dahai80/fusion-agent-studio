@@ -1,0 +1,174 @@
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest
+
+from agent_runtime.role_adapters import McpRetrievalSearch
+
+
+class _FakeTransport:
+    def __init__(self, payload=None):
+        self.payload = payload or {}
+        self.calls = []
+
+    async def call_tool(self, name, arguments):
+        self.calls.append({"name": name, "arguments": arguments})
+        body = json.dumps(self.payload, ensure_ascii=False)
+        return {"content": [{"type": "text", "text": body}]}
+
+
+def _hits_payload():
+    return {
+        "query": "q",
+        "mode": "public",
+        "effective_mode": "public",
+        "degraded_mode": "",
+        "hits": [
+            {
+                "title": "Paper A",
+                "url": "https://arxiv.org/abs/2401.00001",
+                "snippet": "snippet a",
+                "authors": "X Y",
+                "year": 2024,
+                "venue": "arXiv",
+                "arxiv_id": "2401.00001",
+                "source_tier": "public",
+            },
+            {
+                "title": "Doc B",
+                "url": "https://internal/doc-b",
+                "snippet": "snippet b",
+                "source_tier": "private",
+            },
+        ],
+        "count": 2,
+    }
+
+
+@pytest.mark.asyncio
+async def test_search_academic_calls_fusion_retrieval_search_public():
+    transport = _FakeTransport(_hits_payload())
+    search = McpRetrievalSearch(transport)
+    hits = await search.search_academic("attention kernels", max_results=5)
+    assert len(hits) == 2
+    assert hits[0].title == "Paper A"
+    assert hits[0].url == "https://arxiv.org/abs/2401.00001"
+    assert hits[1].title == "Doc B"
+    call = transport.calls[0]
+    assert call["name"] == "fusion_retrieval_search"
+    assert call["arguments"]["query"] == "attention kernels"
+    assert call["arguments"]["mode"] == "public"
+    assert "tenant_id" not in call["arguments"]
+    assert "attachments" not in call["arguments"]
+    assert search.last_degraded_mode == ""
+
+
+@pytest.mark.asyncio
+async def test_private_scope_passes_tenant_and_attachments():
+    transport = _FakeTransport(_hits_payload())
+    search = McpRetrievalSearch(
+        transport, mode="private", tenant_id="t-1", attachments=["attach text one"]
+    )
+    hits = await search.search_web("internal spec", max_results=3)
+    assert len(hits) == 2
+    call = transport.calls[0]
+    assert call["arguments"]["mode"] == "private"
+    assert call["arguments"]["tenant_id"] == "t-1"
+    assert call["arguments"]["attachments"] == ["attach text one"]
+    assert "attach text one" not in call["arguments"]["query"]
+
+
+@pytest.mark.asyncio
+async def test_offline_degraded_mode_is_surfaced():
+    payload = _hits_payload()
+    payload["degraded_mode"] = "offline"
+    payload["hits"] = [payload["hits"][1]]
+    transport = _FakeTransport(payload)
+    search = McpRetrievalSearch(transport, mode="private", tenant_id="t-1")
+    hits = await search.search_academic("internal only")
+    assert len(hits) == 1
+    assert search.last_degraded_mode == "offline"
+
+
+@pytest.mark.asyncio
+async def test_transport_error_raises_search_transport_error():
+    class _BrokenTransport:
+        async def call_tool(self, name, arguments):
+            raise RuntimeError("connection refused")
+
+    search = McpRetrievalSearch(_BrokenTransport())
+    with pytest.raises(Exception) as exc_info:
+        await search.search_academic("q")
+    assert getattr(exc_info.value, "code", "") == "SEARCH_TRANSPORT_ERROR"
+
+
+def test_build_research_search_default_arxiv(monkeypatch, tmp_path):
+    from agent_runtime.role_adapters import ArxivSearchTool
+    from agent_runtime.role_http import _build_research_search
+
+    monkeypatch.delenv("FUSION_RETRIEVAL_MCP_URL", raising=False)
+    assert isinstance(_build_research_search({}), ArxivSearchTool)
+
+
+def test_build_research_search_env_selects_mcp(monkeypatch):
+    from agent_runtime.role_adapters import McpRetrievalSearch
+    from agent_runtime.role_http import _build_research_search
+
+    monkeypatch.setenv("FUSION_RETRIEVAL_MCP_URL", "http://127.0.0.1:11438/mcp")
+    search = _build_research_search(
+        {"tenant_id": "t-9", "attachments": ["a" * 9000, "", "ok"]}
+    )
+    assert isinstance(search, McpRetrievalSearch)
+    assert search._mode == "private"
+    assert search._tenant_id == "t-9"
+    assert search._attachments == ["a" * 8000, "ok"]
+
+
+def test_offline_degradation_annotates_dossier():
+    from agent_runtime.role_adapters import McpRetrievalSearch
+    from agent_runtime.role_http import _annotate_offline_degradation
+
+    class _StaticTransport:
+        async def call_tool(self, name, arguments):
+            body = json.dumps(
+                {
+                    "query": arguments["query"],
+                    "mode": arguments["mode"],
+                    "effective_mode": "private",
+                    "degraded_mode": "offline",
+                    "hits": [
+                        {
+                            "title": "Private doc",
+                            "url": "https://internal/x",
+                            "snippet": "s",
+                            "source_tier": "private",
+                        }
+                    ],
+                    "count": 1,
+                }
+            )
+            return {"content": [{"type": "text", "text": body}]}
+
+    search = McpRetrievalSearch(_StaticTransport(), mode="private", tenant_id="t")
+    dossier: dict = {"topic": "t", "sections": [], "citations": []}
+
+    async def _run():
+        return await search.search_academic("internal knowledge")
+
+    import asyncio as _asyncio
+
+    hits = _asyncio.run(_run())
+    assert len(hits) == 1
+    assert search.last_degraded_mode == "offline"
+
+    _annotate_offline_degradation(dossier, search)
+    assert dossier["degraded"] is True
+    assert dossier["degraded_mode"] == "offline"
+
+    clean: dict = {"topic": "t"}
+    online_search = McpRetrievalSearch(_StaticTransport())
+    _annotate_offline_degradation(clean, online_search)
+    assert "degraded" not in clean
