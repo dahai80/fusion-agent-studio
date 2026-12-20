@@ -67,7 +67,7 @@ class TeamDispatcher(SubDispatcher):
         return self._mailbox_store
 
     async def _handle_team_roster_register(self, params: dict) -> dict:
-        return self._roster().register(
+        result = self._roster().register(
             params.get("agent_id", ""),
             name=params.get("name", ""),
             team=params.get("team", ""),
@@ -76,6 +76,11 @@ class TeamDispatcher(SubDispatcher):
             graph_id=params.get("graph_id", ""),
             autonomous_inbox=bool(params.get("autonomous_inbox", False)),
         )
+        # #945: normalize envelope so callers can gate on status:ok.
+        if isinstance(result, dict):
+            result.setdefault("status", "ok")
+            result.setdefault("ok", True)
+        return result
 
     async def _handle_team_roster_list(self, params: dict) -> dict:
         agents = self._roster().list(params.get("team", ""))
