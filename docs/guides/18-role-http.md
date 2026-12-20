@@ -131,9 +131,11 @@ Unknown run ids return a structured `404`. A model returning malformed JSON
 
 Error semantics:
 
-- `MODEL_OUTPUT_INVALID` — after one automatic retry without
+- `MODEL_OUTPUT_INVALID` — after one automatic resample, the model still
+  produced no parseable JSON object. Structured runs never send
   `response_format` (complex grammar compilation on some engines can
-  return zero tokens), the model still produced no parseable JSON object.
+  return zero tokens or hang); the JSON Schema is injected into the
+  prompt instead.
 - `MODEL_UNSUPPORTED_MODALITY` — the configured role model rejected image
   input. Point `visual-qa` at a vision-capable model via
   `FUSION_ROLE_VQA_MODEL` (the run gateway is cloned with that
