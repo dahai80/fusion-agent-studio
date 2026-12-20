@@ -240,3 +240,24 @@ def test_enforce_rejects_wrapper_with_non_list_payload():
     bad = _raw(critical_defects={"defects": "text_truncated"})
     with pytest.raises(Exception):
         _enforce_score_defect_consistency(bad, expected_slide_id="s01_x")
+
+
+def test_enforce_promotes_mangled_flat_variant_keys():
+    mangled = {
+        "slide_id": "s01_x",
+        "critical_defects_defects": [],
+        "actionable_fixes_fixes": [],
+        "readability": 4.0,
+        "hierarchy": 4.0,
+        "alignment": 4.0,
+        "density_balance": 4.0,
+    }
+    out = _enforce_score_defect_consistency(mangled, expected_slide_id="s01_x")
+    assert out.critical_defects == []
+    assert out.actionable_fixes == []
+
+
+def test_enforce_promotes_nonempty_mangled_defects():
+    mangled = _raw(critical_defects_defects=["text_truncated"])
+    out = _enforce_score_defect_consistency(mangled, expected_slide_id="s01_x")
+    assert out.critical_defects == ["text_truncated"]

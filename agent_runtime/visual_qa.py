@@ -120,6 +120,14 @@ def _enforce_score_defect_consistency(
     data = dict(raw)
     data["slide_id"] = expected_slide_id
 
+    known_fields = set(VlmSlideAssessment.model_fields)
+    for field in ("critical_defects", "actionable_fixes"):
+        for key in [k for k in data if k not in known_fields and k.startswith(field + "_")]:
+            variant = data.pop(key)
+            if isinstance(variant, list) and not data.get(field):
+                data[field] = variant
+                logger.info("visual_qa promoted mangled variant key=%s", key)
+
     for field in ("critical_defects", "actionable_fixes"):
         value = data.get(field)
         if isinstance(value, dict) and len(value) == 1 and isinstance(next(iter(value.values())), list):
