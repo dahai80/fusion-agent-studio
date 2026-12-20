@@ -118,7 +118,7 @@ class TeamsPersistence:
                 if state_path.exists():
                     team_rt.load_state(str(state_path))
                 spend_path = d / _SPEND_FILE
-                if spend_path.exists() and hasattr(type(team_rt), "_member_spent"):
+                if spend_path.exists() and isinstance(getattr(team_rt, "_member_spent", None), dict):
                     saved = _read_json(spend_path).get("harness") or {}
                     for member, tokens in saved.items():
                         team_rt._member_spent[member] = max(
