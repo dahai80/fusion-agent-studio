@@ -314,6 +314,7 @@ class EditorAgent:
         )
         total_tokens += tok_a
 
+        skeleton = self._normalize_skeleton(skeleton, prompt=prompt)
         self._enforce_skeleton_alternation(skeleton)
 
         chapters = skeleton["chapters"]
@@ -463,6 +464,31 @@ class EditorAgent:
             if not needed_refs or c.get("ref_id") in needed_refs
         ]
         return {"sections": sections, "citations": citations}
+
+    @staticmethod
+    def _normalize_skeleton(skeleton: dict[str, Any], *, prompt: str) -> dict[str, Any]:
+        # #921 grammar-free retry can omit required top-level keys; fill safe defaults.
+        if not isinstance(skeleton, dict):
+            logger.warning("skeleton not an object (%s); using empty", type(skeleton).__name__)
+            skeleton = {}
+        meta = skeleton.get("meta") if isinstance(skeleton.get("meta"), dict) else {}
+        meta = {
+            "title": str(meta.get("title") or prompt or "Untitled Deck")[:120],
+            "subtitle": str(meta.get("subtitle") or "")[:240],
+            "language": meta.get("language") if meta.get("language") in ("zh-CN", "en-US") else "en-US",
+        }
+        theme = skeleton.get("theme") if isinstance(skeleton.get("theme"), dict) else {}
+        theme = {
+            "theme_id": theme.get("theme_id")
+            if theme.get("theme_id") in ("exec_light", "tech_dark", "academic_clean")
+            else "tech_dark",
+            "aspect_ratio": "16:9",
+        }
+        raw_chapters = skeleton.get("chapters")
+        chapters = list(raw_chapters) if isinstance(raw_chapters, list) else []
+        if not isinstance(raw_chapters, list) and raw_chapters is not None:
+            logger.warning("skeleton chapters not a list (%s); dropped", type(raw_chapters).__name__)
+        return {"meta": meta, "theme": theme, "chapters": chapters}
 
     @staticmethod
     def _enforce_skeleton_alternation(skeleton: dict[str, Any]) -> None:
