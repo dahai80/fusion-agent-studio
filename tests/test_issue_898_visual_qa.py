@@ -217,3 +217,26 @@ def test_golden_anchor_mae_vs_human_baseline():
         deltas.append(abs(model_weighted - human))
     mae = sum(deltas) / len(deltas)
     assert mae <= 0.35, f"MAE {mae} > 0.35 vs human baseline"
+
+
+def test_enforce_unwraps_nested_wrapper_objects():
+    nested = _raw(
+        critical_defects={"defects": ["text_truncated"]},
+        actionable_fixes={"fixes": ["increase contrast"]},
+    )
+    out = _enforce_score_defect_consistency(nested, expected_slide_id="s01_x")
+    assert out.critical_defects == ["text_truncated"]
+    assert out.actionable_fixes == ["increase contrast"]
+
+
+def test_enforce_unwraps_nested_wrapper_with_empty_lists():
+    nested = _raw(critical_defects={"defects": []}, actionable_fixes={"fixes": []})
+    out = _enforce_score_defect_consistency(nested, expected_slide_id="s01_x")
+    assert out.critical_defects == []
+    assert out.actionable_fixes == []
+
+
+def test_enforce_rejects_wrapper_with_non_list_payload():
+    bad = _raw(critical_defects={"defects": "text_truncated"})
+    with pytest.raises(Exception):
+        _enforce_score_defect_consistency(bad, expected_slide_id="s01_x")

@@ -120,6 +120,12 @@ def _enforce_score_defect_consistency(
     data = dict(raw)
     data["slide_id"] = expected_slide_id
 
+    for field in ("critical_defects", "actionable_fixes"):
+        value = data.get(field)
+        if isinstance(value, dict) and len(value) == 1 and isinstance(next(iter(value.values())), list):
+            data[field] = next(iter(value.values()))
+            logger.info("visual_qa unwrapped nested wrapper for field=%s", field)
+
     for field in ("readability", "hierarchy", "alignment", "density_balance"):
         data[field] = _snap_half_step(float(data[field]))
 
