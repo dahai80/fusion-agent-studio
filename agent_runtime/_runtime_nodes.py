@@ -320,6 +320,20 @@ class _NodeExecutorsMixin:
             node_prompt = ctx.variables.interpolate(node_prompt)
             messages.append({"role": "system", "content": node_prompt})
 
+        # Issue #939: the incumbent model drops continuation steps in
+        # multi-step tool chains (emits only the first 1-N calls). A constant
+        # hint in the stable system head (byte-identical per turn, so the
+        # fusion-mlx prefix cache still hits) makes it emit the full sequence.
+        if tools_schema:
+            tool_chain_hint = (
+                "IMPORTANT: List ALL tool calls needed, in order. "
+                "Do not stop after the first call."
+            )
+            if messages and messages[0].get("role") == "system":
+                messages[0]["content"] += "\n\n" + tool_chain_hint
+            else:
+                messages.insert(0, {"role": "system", "content": tool_chain_hint})
+
         if self.artifact_manager and hasattr(ctx, "agent_id"):
             # WF-1: anti-forgetting turn counter — now rides the unified
             # reminders channel (uniform tag + dedup + provenance, P2-10).
