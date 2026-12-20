@@ -105,14 +105,51 @@ class ChatDispatcher(SubDispatcher):
                 },
             )
 
+        cowork_forward = await self._forward_team_session_turn(params, message)
+        if cowork_forward is not None:
+            result_extra = {"cowork_forward": cowork_forward}
+        else:
+            result_extra = {}
+
         logger.info(
-            "chat.send: session=%s events=%d content_len=%d multimodal=%s",
+            "chat.send: session=%s events=%d content_len=%d multimodal=%s cowork_forward=%s",
             session_id,
             len(events),
             len(full_content),
             bool(content),
+            cowork_forward is not None,
         )
-        return {"events": events, "content": full_content}
+        return {"events": events, "content": full_content, **result_extra}
+
+    async def _forward_team_session_turn(self, params: dict, message: str) -> dict | None:
+        # Issue #933 (cowork#834): when the conversation is bound to a cowork
+        # team session, each user turn is POSTed to cowork's
+        # /api/cowork/run/{run_id}/messages so the cowork side executes the
+        # turn. Studio keeps conversation persistence; forward failures are
+        # reported in the response, never raised into the chat flow.
+        binding = params.get("cowork_team_session")
+        if not isinstance(binding, dict) or not binding.get("run_id"):
+            return None
+        bridge = getattr(self._daemon, "_team_session_bridge", None)
+        if bridge is None:
+            from ..team_session_bridge import TeamSessionBridge
+
+            bridge = TeamSessionBridge.from_env()
+        if bridge is None:
+            return {"ok": False, "error": "TEAM_SESSION_NOT_CONFIGURED"}
+        try:
+            body = await bridge.forward_turn(
+                str(binding["run_id"]),
+                message,
+                team_id=binding.get("team_id"),
+                member=binding.get("member"),
+                task_title=binding.get("task_title"),
+                trace_id=params.get("trace_id"),
+            )
+            return {"ok": True, **body}
+        except Exception as exc:
+            logger.warning("cowork team-session forward failed: %s", exc)
+            return {"ok": False, "error": getattr(exc, "code", "TEAM_SESSION_FORWARD_FAILED")}
 
     async def _handle_chat_branch(self, params: dict) -> dict:
         session_id = params.get("session_id", "")
