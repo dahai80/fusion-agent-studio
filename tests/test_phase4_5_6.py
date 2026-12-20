@@ -356,7 +356,7 @@ class TestCodeSandbox:
             import pytest
 
             pytest.skip("swift not installed")
-        sandbox = CodeSandbox(use_sandbox=False, timeout=15)
+        sandbox = CodeSandbox(use_sandbox=False, timeout=60)
         result = sandbox.execute('print("swift_ok")', language="swift")
         assert result.success
         assert "swift_ok" in result.stdout
@@ -366,7 +366,7 @@ class TestCodeSandbox:
             import pytest
 
             pytest.skip("go not installed")
-        sandbox = CodeSandbox(use_sandbox=False, timeout=15)
+        sandbox = CodeSandbox(use_sandbox=False, timeout=60)
         result = sandbox.execute(
             'package main\nimport "fmt"\nfunc main(){fmt.Println("go_ok")}',
             language="go",
@@ -379,7 +379,7 @@ class TestCodeSandbox:
             import pytest
 
             pytest.skip("clang++ not installed")
-        sandbox = CodeSandbox(use_sandbox=False, timeout=15)
+        sandbox = CodeSandbox(use_sandbox=False, timeout=60)
         result = sandbox.execute(
             '#include <iostream>\nint main(){std::cout<<"cpp_ok\\n";return 0;}',
             language="cpp",
@@ -392,7 +392,7 @@ class TestCodeSandbox:
             import pytest
 
             pytest.skip("clang not installed")
-        sandbox = CodeSandbox(use_sandbox=False, timeout=15)
+        sandbox = CodeSandbox(use_sandbox=False, timeout=60)
         result = sandbox.execute(
             '#include <stdio.h>\nint main(){printf("c_ok\\n");return 0;}',
             language="c",

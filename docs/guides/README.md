@@ -52,6 +52,7 @@ source_of_truth:
 
 **Socket 路径**：默认 `/tmp/fusion-studio.sock`。可用环境变量覆盖：
 - `FUSION_STUDIO_SOCKET`：完整 socket 路径（最高优先级）
+- `FUSION_STUDIO_SOCKET`：显式 socket 全路径，优先级最高（#937）
 - `FUSION_SOCKET_DIR`：私有目录（`0700`，防 `/tmp` 竞态），socket 置于其下
 
 **RPC 帧格式**：单行 JSON-RPC 2.0 请求，示例：

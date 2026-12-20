@@ -50,19 +50,27 @@ def _snapshot() -> dict:
 BASELINE = _snapshot()
 
 
-def test_real_data_home_untouched_by_suite():
-    # A live studio daemon on the dev machine legitimately writes to the
-    # real home (cron.db WAL, audit.db, logs) while the suite runs — the
-    # guard can only be meaningful on a quiet CI runner.
+def _daemon_listening() -> bool:
     import socket
 
     try:
         with socket.create_connection(("127.0.0.1", 11442), timeout=0.5):
-            import pytest
-
-            pytest.skip("live studio daemon on :11442; guard enforced in CI")
+            return True
     except OSError:
-        pass
+        return False
+
+
+def test_real_data_home_untouched_by_suite():
+    # A live studio daemon on the dev machine legitimately writes to the
+    # real home (cron.db WAL, audit.db, session event logs, tool usage
+    # ledger) while the suite runs — the guard can only be meaningful on a
+    # quiet CI runner. Re-check daemon presence AFTER the suite too: a
+    # daemon that (re)started mid-run makes the diff noisy even though
+    # every write is legitimate production traffic (#937 follow-up).
+    import pytest
+
+    if _daemon_listening():
+        pytest.skip("live studio daemon on :11442; guard enforced in CI")
 
     after = _snapshot()
     added = sorted(set(after) - set(BASELINE))
