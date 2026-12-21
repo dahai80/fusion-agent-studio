@@ -17,7 +17,13 @@ dependencies = [
     # #756: >=0.21.0 for HumanGate generic queue surface (harness #66:
     # list_questions / single-winner resolve) — the human_input node queue
     # mechanics now run on the kernel gate.
-    "fusion-harness>=0.35.0,<0.61",
+    # Floor stays 0.35.0 (#682/#831/#926 pin-compat contract: the 0.35 line
+    # must remain admitted). Ceiling <0.71 keeps resolution on 0.70.3: harness
+    # #380 made _supplement_queues a Dict[str, List[Queue]] and #359 made
+    # should_compact check the manual tier first — the suite now tests both
+    # contracts, and the old <0.42/#<0.61 ceilings resolved to pre-#380
+    # builds that fail them.
+    "fusion-harness>=0.35.0,<0.71",
     # #509: single-point key resolution (config Phase 2.2, fusion-core#31).
     # On PyPI since 0.12.1 (2026-11-17) — plain pip resolution works.
     "fusion-core>=0.8.0",

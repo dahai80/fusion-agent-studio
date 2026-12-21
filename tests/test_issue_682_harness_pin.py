@@ -48,6 +48,10 @@ issue #926 widened the upper bound to <0.61 because fusion-harness 0.55.0
 introduces the fusion_harness.gates module (research_gate / static_gate /
 visual_gate) that agent-studio consumes — 0.53.0-0.60.x additive kernel
 releases are admitted for shared-venv co-installability with cowork.
+Audit 2026-12-21 widened the upper bound to <0.71: 0.65.0 ships #359
+(should_compact manual-tier-first) and 0.70.3 ships #380
+(_supplement_queues as Dict[str, List[Queue]]), contracts the suite
+now tests directly; 0.72.2 stays excluded pending review.
 """
 
 from __future__ import annotations
@@ -81,7 +85,14 @@ def test_pin_admits_installed_kernel_surface():
     assert Version("0.53.0") in spec
     assert Version("0.55.0") in spec
     assert Version("0.60.9") in spec
-    assert Version("0.61.0") not in spec
+    # 0.61.0-0.70.3 admitted by the audit-2026-12-21 widening to <0.71:
+    # 0.65.0 ships harness #359 (should_compact manual tier first) and
+    # 0.70.3 ships #380 (team_runtime._supplement_queues is a
+    # Dict[str, List[Queue]]) — the studio suite now pins both contracts.
+    assert Version("0.61.0") in spec
+    assert Version("0.65.0") in spec
+    assert Version("0.70.3") in spec
+    assert Version("0.72.2") not in spec
 
 
 def test_pin_still_bounds_minor_and_major():
