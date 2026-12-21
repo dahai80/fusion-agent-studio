@@ -238,6 +238,173 @@ class TestOrphanRecovery:
         assert any("orphan reset" in h["reason"] for h in _history(d2_store, orphan.task_id))
 
 
+class TestTerminalWaitCap:
+    async def _finish_after_cap(self, daemon, monkeypatch, caplog, status, max_retries=0):
+        store = daemon._get_task_store()
+        executor = daemon._get_task_executor()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        events = []
+
+        async def dispatch(task):
+            entered.set()
+
+            async def finish_later():
+                await release.wait()
+                assert store.update_status(task.task_id, status)
+
+            asyncio.create_task(finish_later())
+
+        async def record_event(event, payload, team=""):
+            events.append((event, payload))
+
+        monkeypatch.setenv("FUSION_TASK_EXECUTOR_CONCURRENCY", "1")
+        monkeypatch.setattr("agent_runtime.task_executor._TERMINAL_WAIT_CAP", 0.15)
+        monkeypatch.setattr("agent_runtime.task_executor._TERMINAL_POLL_INTERVAL", 0.02)
+        monkeypatch.setattr(executor, "_execute_agent", dispatch)
+        monkeypatch.setattr(daemon, "_broadcast_event", record_event)
+        executor._sem = asyncio.Semaphore(1)
+        task = _submit(store, agent_id="governance-steward", max_retries=max_retries)
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        deadline = asyncio.get_running_loop().time() + 5
+        while not any(
+            "terminal wait exceeded" in record.message and task.task_id in record.message
+            for record in caplog.records
+        ):
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.01)
+        child = next(iter(executor._children))
+        assert not child.done()
+        return store, executor, task, release, child, events
+
+    async def test_wait_cap_keeps_claim_capacity_and_waits_for_real_terminal(
+        self, daemon, monkeypatch, caplog
+    ):
+        store = daemon._get_task_store()
+        executor = daemon._get_task_executor()
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        release_second = asyncio.Event()
+        dispatched = []
+        events = []
+
+        async def blocked_dispatch(task):
+            dispatched.append(task.task_id)
+            release = release_first if len(dispatched) == 1 else release_second
+            if len(dispatched) == 1:
+                first_entered.set()
+
+            async def finish_later():
+                await release.wait()
+                assert store.update_status(task.task_id, "completed")
+
+            asyncio.create_task(finish_later())
+
+        async def record_event(event, payload, team=""):
+            events.append((event, payload))
+
+        monkeypatch.setenv("FUSION_TASK_EXECUTOR_CONCURRENCY", "1")
+        monkeypatch.setattr("agent_runtime.task_executor._TERMINAL_WAIT_CAP", 0.15)
+        monkeypatch.setattr("agent_runtime.task_executor._TERMINAL_POLL_INTERVAL", 0.02)
+        monkeypatch.setattr(executor, "_execute_agent", blocked_dispatch)
+        monkeypatch.setattr(daemon, "_broadcast_event", record_event)
+        executor._sem = asyncio.Semaphore(1)
+        first = _submit(store, agent_id="governance-steward")
+        second = _submit(store, agent_id="governance-steward")
+        await asyncio.wait_for(first_entered.wait(), timeout=5)
+        deadline = asyncio.get_running_loop().time() + 5
+        while not any(
+            "terminal wait exceeded" in record.message and first.task_id in record.message
+            for record in caplog.records
+        ):
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.01)
+
+        assert store.get(first.task_id).status == "running"
+        assert dispatched == [first.task_id]
+        assert store.get(second.task_id).status in {"pending", "running"}
+        assert not any(
+            event == "task.canceled" and payload["task_id"] == first.task_id
+            for event, payload in events
+        )
+        children = list(executor._children)
+        assert len(children) == 1 and not children[0].done()
+
+        release_first.set()
+        await asyncio.wait_for(asyncio.gather(*children), timeout=5)
+        deadline = asyncio.get_running_loop().time() + 5
+        while dispatched == [first.task_id]:
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.01)
+        assert dispatched == [first.task_id, second.task_id]
+        assert store.get(first.task_id).status == "completed"
+        assert store.get(second.task_id).status == "running"
+        terminal = [
+            event
+            for event, payload in events
+            if payload["task_id"] == first.task_id and event != "task.updated"
+        ]
+        assert terminal == ["task.completed"]
+
+        release_second.set()
+        final = await _wait_status(store, second.task_id, {"completed"}, timeout=5)
+        assert final is not None and final.status == "completed"
+
+    @pytest.mark.parametrize(
+        ("status", "event_name", "retry_count"),
+        [("canceled", "task.canceled", 0), ("failed", "task.failed", 1)],
+    )
+    async def test_terminal_after_wait_cap_preserves_outcome_and_capacity(
+        self, daemon, monkeypatch, caplog, status, event_name, retry_count
+    ):
+        store, executor, task, release, child, events = await self._finish_after_cap(
+            daemon, monkeypatch, caplog, status, max_retries=retry_count
+        )
+        assert executor._sem._value == 0
+        assert store.get(task.task_id).status == "running"
+
+        release.set()
+        await asyncio.wait_for(asyncio.gather(child), timeout=5)
+
+        assert executor._sem._value == 1
+        terminal = [(event, payload) for event, payload in events if event != "task.updated"]
+        assert terminal == [
+            (
+                event_name,
+                {
+                    "task_id": task.task_id,
+                    "status": status,
+                    "agent_id": "governance-steward",
+                    "graph_id": "",
+                    "team": "default",
+                },
+            )
+        ]
+        final = store.get(task.task_id)
+        if status == "canceled":
+            assert final.status == "canceled"
+        else:
+            assert final.status == "pending"
+            assert final.retry_count == 1
+
+    async def test_finalize_ignores_non_terminal_task(self, daemon, monkeypatch):
+        store = daemon._get_task_store()
+        executor = daemon._get_task_executor()
+        task = _submit(store, agent_id="governance-steward")
+        claimed = store.dequeue(team="*", owner_agent="task-executor")
+        assert claimed is not None and claimed.task_id == task.task_id
+        events = []
+
+        async def record_event(event, payload, team=""):
+            events.append((event, payload))
+
+        monkeypatch.setattr(daemon, "_broadcast_event", record_event)
+        await executor._finalize(task.task_id)
+
+        assert store.get(task.task_id).status == "running"
+        assert not events
+
+
 class TestLifecycle:
     async def test_stop_cancels_running_children(self, daemon, monkeypatch):
         store = daemon._get_task_store()
@@ -258,6 +425,16 @@ class TestLifecycle:
 
 
 class TestDisabledMode:
+    async def test_late_background_completion_cannot_overwrite_cancellation(self, task_db):
+        store = TaskStore(db_path=task_db)
+        task = _submit(store, agent_id="governance-steward")
+        assert store.cancel(task.task_id)
+        assert not store.update_status(task.task_id, "completed", last_result={"ok": True})
+        final = store.get(task.task_id)
+        assert final.status == "canceled"
+        assert final.last_result == {}
+        store.close()
+
     async def test_disabled_executor_never_claims(self, daemon, monkeypatch):
         executor = TaskExecutor(daemon)
         assert executor.running is False

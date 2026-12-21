@@ -692,6 +692,19 @@ class InfraDispatcher(SubDispatcher):
                     "cancellation": cancellation,
                     "task": store.get(task_id).to_dict() if store.get(task_id) else None,
                 }
+            if cancellation["status"] in (
+                "completed",
+                "failed",
+                "outcome_unknown",
+                "not_found",
+                "invalid",
+            ):
+                return {
+                    "status": "error",
+                    "message": f"task cannot transition to canceled: {task_id} outcome={cancellation['status']}",
+                    "cancellation": cancellation,
+                    "task": store.get(task_id).to_dict() if store.get(task_id) else None,
+                }
         ok = store.cancel(task_id)
         if not ok and cancellation is None:
             return {"status": "error", "message": f"Task not cancelable: {task_id}"}
@@ -830,15 +843,16 @@ class InfraDispatcher(SubDispatcher):
         # Audit P2/dim1: mark acknowledged status from _acknowledged_alerts.
         ack = self._acknowledged_alerts
         try:
-            budget_handler = self._daemon._handle_budget_status({})
-            budget_data = budget_handler if isinstance(budget_handler, dict) else {}
-            warn_pct = budget_data.get("warn_percent", 0)
+            budget_data = await self._daemon._handle_budget_status({})
+            max_tokens = budget_data.get("max_tokens", 0)
+            spent_tokens = budget_data.get("spent_tokens", 0)
+            warn_pct = round(spent_tokens * 100 / max_tokens, 1) if max_tokens > 0 else 0
             if warn_pct > 80:
                 alerts.append(
                     {
                         "id": "budget-warning",
                         "level": "warning",
-                        "message": f"Token budget usage at {warn_pct}%",
+                        "message": f"Token budget usage at {warn_pct:g}%",
                         "type": "budget",
                         "acknowledged": "budget-warning" in ack,
                     }
@@ -848,13 +862,13 @@ class InfraDispatcher(SubDispatcher):
                     {
                         "id": "budget-critical",
                         "level": "critical",
-                        "message": f"Token budget nearly exhausted ({warn_pct}%)",
+                        "message": f"Token budget nearly exhausted ({warn_pct:g}%)",
                         "type": "budget",
                         "acknowledged": "budget-critical" in ack,
                     }
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("alert.list budget query failed: %s", exc)
         try:
             sessions = self._daemon.store.list_sessions()
             _now = time.time()
@@ -870,8 +884,8 @@ class InfraDispatcher(SubDispatcher):
                             "acknowledged": aid in ack,
                         }
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("alert.list session query failed: %s", exc)
         return {"alerts": alerts}
 
     async def _handle_alert_acknowledge(self, params: dict) -> dict:
@@ -951,19 +965,20 @@ class InfraDispatcher(SubDispatcher):
 
         alerts = []
         try:
-            budget_handler = self._daemon._handle_budget_status({})
-            budget_data = budget_handler if isinstance(budget_handler, dict) else {}
-            warn_pct = budget_data.get("warn_percent", 0)
+            budget_data = await self._daemon._handle_budget_status({})
+            max_tokens = budget_data.get("max_tokens", 0)
+            spent_tokens = budget_data.get("spent_tokens", 0)
+            warn_pct = round(spent_tokens * 100 / max_tokens, 1) if max_tokens > 0 else 0
             if warn_pct > 80:
                 alerts.append(
                     {
                         "level": "warning",
-                        "message": f"Token budget usage at {warn_pct}%",
+                        "message": f"Token budget usage at {warn_pct:g}%",
                         "type": "budget",
                     }
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("dashboard.overview budget query failed: %s", exc)
 
         recent_agents = []
         sorted_agents = sorted(

@@ -182,6 +182,8 @@ def test_report_histogram_and_hit_counts():
 
     class _Rt:
         async def execute_graph(self, graph, inp):
+            if False:
+                yield None
             raise RuntimeError("model exploded")
 
     class _Loader:

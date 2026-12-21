@@ -54,7 +54,7 @@ async def _team_with_task(daemon, tmp_path):
 
 
 def _fake_active_run(team_rt, task_id):
-    team_rt._supplement_queues[task_id] = asyncio.Queue()
+    team_rt._supplement_queues[task_id] = [asyncio.Queue()]
 
 
 async def _status_task(daemon, task_id):

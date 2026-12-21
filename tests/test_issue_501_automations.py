@@ -179,6 +179,36 @@ class TestRestartDurability:
 
 
 class TestFailureAlerting:
+    async def test_returned_failed_outcome_records_failure_and_alerts(self, tmp_path):
+        alerts = []
+        saved = []
+        job = CronJob(
+            id="dispatch-failed",
+            name="dispatch-failed",
+            expression="* * * * *",
+            graph_id="missing",
+            max_retries=1,
+        )
+        mgr = CronManager(
+            db_path=str(tmp_path / "cron.db"),
+            failure_callback=lambda current, exe: alerts.append((current.id, exe.status)),
+        )
+
+        async def dispatch_failed(current):
+            return {"status": "failed", "task_id": "task-1", "error": "graph not found"}
+
+        mgr.register(job, handler=dispatch_failed)
+        mgr._save_execution = saved.append
+        try:
+            await mgr._run_single_job(job)
+            assert job.retry_count == 1
+            assert alerts == [("dispatch-failed", "failed")]
+            assert len(saved) == 1
+            assert saved[0].status == "failed"
+            assert saved[0].error == "graph not found"
+        finally:
+            mgr.close()
+
     async def test_failure_callback_receives_job_and_execution(self, tmp_path):
         alerts: list[tuple[str, str]] = []
 

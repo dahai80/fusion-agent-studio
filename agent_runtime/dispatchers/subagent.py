@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from typing import Callable
 
 from .base import SubDispatcher
@@ -198,16 +199,56 @@ class SubAgentDispatcher(SubDispatcher):
         except (TypeError, ValueError) as e:
             return {"status": "error", "message": f"invalid spec: {e}"}
         ts = self._daemon._get_task_store()
-        ts.update_status(task_id, "running")
+        task = ts.get(task_id)
+        if task is None:
+            return {"status": "error", "message": f"task not found: {task_id}"}
+        mapped_id = self._daemon._execution_tasks.get(task_id, "")
+        active = self._daemon._active_executions.get(mapped_id)
+        if active is not None and not active.done():
+            logger.warning(
+                "subagent.run_task duplicate rejected task=%s execution=%s",
+                task_id,
+                mapped_id,
+            )
+            return {
+                "status": "error",
+                "message": f"task already running: {task_id}",
+                "execution_id": mapped_id,
+            }
+        if not ts.update_status(task_id, "running"):
+            return {
+                "status": "error",
+                "message": f"task cannot start: {task_id} status={task.status}",
+            }
         effective_overrides = dict(params.get("effective_overrides") or {})
         if not hasattr(self, "_run_task_bg_tasks"):
             self._run_task_bg_tasks = set()
-        bg = asyncio.create_task(self._run_task_bg(runner, spec, task_id, effective_overrides))
+        execution_id = f"{task_id}:subagent:{uuid.uuid4().hex}"
+        bg = asyncio.create_task(
+            self._run_task_bg(
+                runner,
+                spec,
+                task_id,
+                effective_overrides,
+                execution_id=execution_id,
+            )
+        )
         self._run_task_bg_tasks.add(bg)
         bg.add_done_callback(self._run_task_bg_tasks.discard)
+        self._daemon._active_executions[execution_id] = bg
+        self._daemon._execution_tasks[task_id] = execution_id
+        self._daemon._ensure_run_control(
+            execution_id,
+            task_id=task_id,
+            order_id=task_id,
+            operation_key=f"subagent:{execution_id}",
+            idempotency_key=f"subagent:{execution_id}",
+            attempt_id=execution_id,
+        )
         logger.info(
-            "subagent.run_task started task=%s name=%s tools=%d model=%r max_turns=%s budget_tokens=%s",
+            "subagent.run_task started task=%s execution=%s name=%s tools=%d model=%r max_turns=%s budget_tokens=%s",
             task_id,
+            execution_id,
             spec.name,
             len(spec.tools),
             spec.model,
@@ -217,58 +258,98 @@ class SubAgentDispatcher(SubDispatcher):
         return {"status": "ok", "task_id": task_id, "name": spec.name}
 
     async def _run_task_bg(
-        self, runner, spec, task_id: str, effective_overrides: dict | None = None
+        self,
+        runner,
+        spec,
+        task_id: str,
+        effective_overrides: dict | None = None,
+        execution_id: str = "",
     ) -> None:
         ts = self._daemon._get_task_store()
+        status = "failed"
+        error = ""
+        canceled = False
         try:
             report = await runner.run(spec)
-        except Exception as e:
-            logger.exception("subagent.run_task %s crashed", task_id)
-            ts.update_status(task_id, "failed", last_error=str(e))
-            return
-        last_result = {
-            "session_id": report.agent_id,
-            "events": report.turns,
-            "report": report.report,
-            "ok": report.ok,
-            "turns": report.turns,
-            "tokens_used": report.tokens_used,
-            "agent_id": report.agent_id,
-            "partial": report.partial,
-            # #643: report-only completion warning (empty on clean runs).
-            "warning": getattr(report, "warning", "") or "",
-            "duration_ms": report.duration_ms,
-            # #461: what actually constrained this run (post intersection).
-            "effective_overrides": effective_overrides or {},
-        }
-        if not report.ok and report.partial and not report.report:
-            # #640: budget exhausted with an empty report — surface the
-            # workspace root so orchestrators can recover from disk state
-            # without guessing where deliverables landed.
-            try:
-                from tools.file_tools import workspace_root
-
-                last_result["workspace_root"] = str(workspace_root())
-                last_result["recoverable"] = "workspace_state"
-            except Exception as e:
-                logger.warning("workspace_root unavailable for recovery hint: %s", e)
-        if report.ok:
-            ts.update_status(task_id, "completed", last_result=last_result)
-        else:
-            ts.update_status(
+        except asyncio.CancelledError:
+            # Cancellation owner records the terminal outcome after cleanup;
+            # treating CancelledError as failure would poison the ledger.
+            canceled = True
+            logger.info(
+                "subagent.run_task runner stopped task=%s execution=%s",
                 task_id,
-                "failed",
-                last_result=last_result,
-                last_error=report.error or "subagent run did not succeed",
+                execution_id,
             )
-        logger.info(
-            "subagent.run_task done task=%s ok=%s turns=%s tokens=%s partial=%s",
-            task_id,
-            report.ok,
-            report.turns,
-            report.tokens_used,
-            report.partial,
-        )
+            raise
+        except Exception as e:
+            error = str(e)
+            logger.exception("subagent.run_task %s crashed", task_id)
+            ts.update_status(task_id, status, last_error=error)
+        else:
+            last_result = {
+                "session_id": report.agent_id,
+                "events": report.turns,
+                "report": report.report,
+                "ok": report.ok,
+                "turns": report.turns,
+                "tokens_used": report.tokens_used,
+                "agent_id": report.agent_id,
+                "partial": report.partial,
+                # #643: report-only completion warning (empty on clean runs).
+                "warning": getattr(report, "warning", "") or "",
+                "duration_ms": report.duration_ms,
+                # #461: what actually constrained this run (post intersection).
+                "effective_overrides": effective_overrides or {},
+            }
+            if not report.ok and report.partial and not report.report:
+                # #640: budget exhausted with an empty report — surface the
+                # workspace root so orchestrators can recover from disk state
+                # without guessing where deliverables landed.
+                try:
+                    from tools.file_tools import workspace_root
+
+                    last_result["workspace_root"] = str(workspace_root())
+                    last_result["recoverable"] = "workspace_state"
+                except Exception as e:
+                    logger.warning("workspace_root unavailable for recovery hint: %s", e)
+            if report.ok:
+                status = "completed"
+                final = self._daemon._record_control_terminal(
+                    execution_id, status, error=error
+                ) if execution_id else None
+                effective_status = final["status"] if final is not None else status
+                if effective_status == "outcome_unknown":
+                    last_result.update(
+                        status="outcome_unknown",
+                        control_status="outcome_unknown",
+                        cleanup_complete=False,
+                        outstanding_resources=final["outstanding_resources"],
+                        unresolved_operations=final["unresolved_operations"],
+                    )
+                    ts.update_status(task_id, "running", last_result=last_result)
+                else:
+                    ts.update_status(task_id, status, last_result=last_result)
+            else:
+                error = report.error or "subagent run did not succeed"
+                ts.update_status(
+                    task_id,
+                    status,
+                    last_result=last_result,
+                    last_error=error,
+                )
+            logger.info(
+                "subagent.run_task done task=%s ok=%s turns=%s tokens=%s partial=%s",
+                task_id,
+                report.ok,
+                report.turns,
+                report.tokens_used,
+                report.partial,
+            )
+        finally:
+            if execution_id and not canceled:
+                self._daemon._record_control_terminal(
+                    execution_id, status, error=error
+                )
 
     async def _handle_subagent_register(self, params: dict) -> dict:
         reg = self._get_registry()

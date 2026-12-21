@@ -355,7 +355,12 @@ async def test_task_cancel_rpc_uses_real_execution_drain(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_terminal_subprocess_cancellation_kills_process_group():
+async def test_terminal_subprocess_cancellation_kills_process_group(monkeypatch):
+    # Backend resolution is env-driven: with Docker present, "auto" routes
+    # terminal exec into a throwaway container where host /tmp is not
+    # visible. Pin the local backend so the process-group assertions
+    # exercise the host spawn path they were written for.
+    monkeypatch.setenv("FUSION_WORKSPACE_BACKEND", "local")
     tool = TerminalTool()
     marker = Path(f"/tmp/issue903-child-{uuid.uuid4().hex}")
     command = f"sleep 30 & echo $! > {marker}; wait"

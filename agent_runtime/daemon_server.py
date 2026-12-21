@@ -318,6 +318,7 @@ class DaemonServer:
         self._cancel_results: dict[str, dict] = {}
         self._cancel_lock = asyncio.Lock()
         self._cancel_drain_timeout = 5.0
+        self._shutdown_drain_timeout = 10.0
         control_path = (
             Path(store_path).parent / "run_control.db"
             if store_path
@@ -1155,9 +1156,17 @@ class DaemonServer:
         # worker after the drain, escaping stop() ownership. Gate all respawn
         # paths for the rest of shutdown; start() clears the flag.
         self._stopping = True
-        for task in self._active_executions.values():
-            if not task.done():
-                task.cancel()
+        for execution_id, task in self._active_executions.items():
+            if task.done():
+                continue
+            state = self._run_control.state(execution_id)
+            if state is not None and (
+                state["cancel_requested"]
+                or state["status"] == "outcome_unknown"
+                or task.cancelling()
+            ):
+                continue
+            task.cancel()
         # Audit E-15: stop() used to close the store immediately after cancellation, interrupting
         # save_checkpoint/save_session writes of in-flight graphs -> half-committed transactions.
         # Drain in-flight executions (with a timeout to avoid hangs), then close the store. _active_executions is really registered via E-14.
@@ -1165,16 +1174,18 @@ class DaemonServer:
             pending = [t for t in self._active_executions.values() if not t.done()]
             if pending:
                 logger.info("E-15 draining %d in-flight graph executions", len(pending))
-                try:
-                    await asyncio.wait_for(
-                        asyncio.gather(*pending, return_exceptions=True),
-                        timeout=10.0,
-                    )
-                except asyncio.TimeoutError:
+                _, still_running = await asyncio.wait(
+                    pending,
+                    timeout=self._shutdown_drain_timeout,
+                )
+                if still_running:
                     logger.warning(
-                        "E-15 drain timed out after 10s, %d executions still running",
-                        sum(1 for t in pending if not t.done()),
+                        "shutdown drain timed out after %.2fs, %d executions still running; persistence retained",
+                        self._shutdown_drain_timeout,
+                        len(still_running),
                     )
+                    self.stop_reason = self.stop_reason or "shutdown_drain_timeout"
+                    return
         owned_tasks = []
         for task_attr in (
             "_wakeup_eval_task",
@@ -1251,6 +1262,93 @@ class DaemonServer:
         if os.path.exists(self.socket_path):
             os.unlink(self.socket_path)
         self.store.close()
+        if getattr(self, "_task_store", None) is not None:
+            for execution_id, active in tuple(self._active_executions.items()):
+                if ":subagent:" not in execution_id or not active.done():
+                    continue
+                if not active.cancelled():
+                    continue
+                state = self._run_control.state(execution_id)
+                if state is None:
+                    continue
+                if (
+                    state["status"] == "outcome_unknown"
+                    and not state["unresolved_operations"]
+                    and set(state["outstanding_resources"]) <= {"async_execution"}
+                ):
+                    state = self._run_control.reconcile_canceled_after_drain(
+                        execution_id
+                    )
+                    logger.info(
+                        "shutdown reconciled drained cancel timeout execution=%s status=%s",
+                        execution_id,
+                        state["status"],
+                    )
+                if state["status"] not in (
+                    "accepted",
+                    "cancel_requested",
+                    "canceled",
+                    "outcome_unknown",
+                ):
+                    continue
+                task_id = execution_id.split(":subagent:", 1)[0]
+                store = self._get_task_store()
+                task = store.get(task_id)
+                if task is None or task.status != "running":
+                    continue
+                result = {
+                    "execution_id": execution_id,
+                    "status": "canceled",
+                    "cleanup_complete": True,
+                    "outstanding_resources": [],
+                    "unresolved_operations": [],
+                    "stop_reason": "shutdown",
+                }
+                if state["unresolved_operations"] or state["outstanding_resources"]:
+                    result.update(
+                        status="outcome_unknown",
+                        cleanup_complete=False,
+                        outstanding_resources=state["outstanding_resources"],
+                        unresolved_operations=state["unresolved_operations"],
+                    )
+                    store.update_status(task_id, "running", last_result=result)
+                    self._run_control.append(
+                        execution_id,
+                        "outcome_unknown",
+                        fencing_token=state["fencing_token"],
+                        attempt_id=state["attempt_id"],
+                        outstanding_resources=state["outstanding_resources"],
+                        unresolved_operations=state["unresolved_operations"],
+                        reason="shutdown with unresolved effects",
+                    )
+                    logger.warning(
+                        "shutdown left subagent outcome unknown task=%s execution=%s unresolved=%d resources=%s",
+                        task_id,
+                        execution_id,
+                        len(state["unresolved_operations"]),
+                        state["outstanding_resources"],
+                    )
+                    continue
+                store.update_status(task_id, "canceled", last_result=result)
+                self._run_control.append(
+                    execution_id,
+                    "canceled",
+                    fencing_token=state["fencing_token"],
+                    attempt_id=state["attempt_id"],
+                    reason="shutdown runner drained",
+                )
+                await self._broadcast_event(
+                    "task.canceled",
+                    {"task_id": task_id, "status": "canceled", "stop_reason": "shutdown"},
+                    team=task.team,
+                )
+            if not getattr(self, "_task_store_reopen_path", ""):
+                self._task_store_path = getattr(
+                    self._task_store, "_db_path", ""
+                ) or getattr(self, "_task_store_path", "")
+                self._task_store_reopen_path = self._task_store_path
+            self._task_store.close()
+            self._task_store = None
         self._run_control.close()
 
         # looked like 502 roulette to callers under supervisor auto-restart.
@@ -3341,11 +3439,29 @@ class DaemonServer:
             )
             if task_id:
                 try:
+                    control = self._run_control.state(execution_id)
+                    unknown = control is not None and (
+                        control["status"] == "outcome_unknown"
+                        or bool(control["unresolved_operations"])
+                        or bool(control["outstanding_resources"])
+                    )
+                    result = {
+                        "stop_reason": "cancelled",
+                        "status": "outcome_unknown" if unknown else "canceled",
+                        "control_status": (
+                            "outcome_unknown"
+                            if unknown
+                            else control["status"] if control is not None else ""
+                        ),
+                        "cleanup_complete": not unknown,
+                        "outstanding_resources": control["outstanding_resources"] if control is not None else [],
+                        "unresolved_operations": control["unresolved_operations"] if control is not None else [],
+                    }
                     ts = self._get_task_store()
                     ts.update_status(
                         task_id,
-                        "canceled",
-                        last_result={"stop_reason": "cancelled"},
+                        "running" if unknown else "canceled",
+                        last_result=result,
                     )
                 except Exception:
                     logger.warning("execute_async cancel task %s writeback failed", task_id)
@@ -3394,7 +3510,7 @@ class DaemonServer:
 
     def _record_control_terminal(
         self, execution_id: str, status: str, ctx=None, error: str = ""
-    ) -> None:
+    ) -> dict | None:
         if ctx is not None:
             self._record_execution_usage(execution_id, ctx)
         state = self._run_control.state(execution_id)
@@ -3405,9 +3521,16 @@ class DaemonServer:
             "failed",
         ):
             return
-        if state["status"] in ("cancel_requested", "paused"):
-            return
-        if status == "completed" and state["unresolved_operations"]:
+        if state["status"] == "paused":
+            return state
+        if state["status"] == "cancel_requested" and status not in (
+            "completed",
+            "failed",
+        ):
+            return state
+        if status == "completed" and (
+            state["unresolved_operations"] or state["outstanding_resources"]
+        ):
             status = "outcome_unknown"
             error = error or "outcome_unknown: unresolved external effects require reconciliation"
             logger.error("completed outcome blocked by unresolved effects execution=%s", execution_id)
@@ -3416,8 +3539,11 @@ class DaemonServer:
             status,
             fencing_token=state["fencing_token"],
             attempt_id=state["attempt_id"],
+            outstanding_resources=state["outstanding_resources"],
+            unresolved_operations=state["unresolved_operations"],
             reason=error,
         )
+        return self._run_control.state(execution_id)
 
     async def _handle_graph_status(self, params: dict) -> dict:
         # M1-2: query execution status. Control ledger is authoritative when present.
@@ -3618,12 +3744,47 @@ class DaemonServer:
     ) -> dict:
         async with self._cancel_lock:
             execution_id = self._active_execution_id(execution_id, task_id)
+            active = self._active_executions.get(execution_id)
+            state = self._run_control.state(execution_id)
+            if not task_id and state is not None:
+                task_id = str(state.get("order_id", "") or "")
             previous = self._cancel_results.get(execution_id, {})
             if previous:
                 if attempt_id and attempt_id != previous.get("attempt_id", ""):
                     return {"execution_id": execution_id, "status": "stale"}
                 if fencing_token is not None and fencing_token != previous.get("fencing_token"):
                     return {"execution_id": execution_id, "status": "stale"}
+                active = self._active_executions.get(execution_id)
+                state = self._run_control.state(execution_id)
+                if (
+                    previous.get("status") == "cancel_timeout"
+                    and active is not None
+                    and active.done()
+                    and state is not None
+                    and state["status"] == "outcome_unknown"
+                    and not state["unresolved_operations"]
+                    and not set(state["outstanding_resources"]) - {"async_execution"}
+                ):
+                    final = self._run_control.reconcile_canceled_after_drain(execution_id)
+                    result = {
+                        **previous,
+                        "status": "canceled",
+                        "control_status": final["status"],
+                        "cleanup_complete": True,
+                        "outstanding_resources": [],
+                        "duplicate": False,
+                    }
+                    self._cancel_results[execution_id] = result
+                    if task_id:
+                        self._get_task_store().update_status(
+                            task_id, "canceled", last_result=result
+                        )
+                    logger.info(
+                        "cancel drain reconciled execution=%s task=%s",
+                        execution_id,
+                        task_id,
+                    )
+                    return dict(result)
                 return {**previous, "duplicate": True}
             active = self._active_executions.get(execution_id)
             state = self._run_control.state(execution_id)
@@ -3705,23 +3866,51 @@ class DaemonServer:
                     ),
                 )
             state = self._run_control.state(execution_id)
-            outcome = "outcome_unknown" if outstanding else "canceled"
+            if state["status"] in ("completed", "failed"):
+                result = {
+                    "execution_id": execution_id,
+                    "attempt_id": state["attempt_id"],
+                    "fencing_token": state["fencing_token"],
+                    "status": state["status"],
+                    "control_status": state["status"],
+                    "cleanup_complete": not state["outstanding_resources"],
+                    "outstanding_resources": state["outstanding_resources"],
+                    "unresolved_operations": state["unresolved_operations"],
+                    "duplicate": False,
+                }
+                self._cancel_results[execution_id] = result
+                logger.info(
+                    "cancel preserved runner terminal outcome execution=%s status=%s",
+                    execution_id,
+                    state["status"],
+                )
+                return dict(result)
+            unresolved = state["unresolved_operations"]
+            outcome = "outcome_unknown" if outstanding or unresolved else "canceled"
             final = self._run_control.append(
                 execution_id,
                 outcome,
                 fencing_token=state["fencing_token"],
                 attempt_id=state["attempt_id"],
                 outstanding_resources=outstanding,
+                unresolved_operations=unresolved,
                 reason="cancel drain timed out" if outstanding else reason,
             )["state"]
+            if outstanding:
+                cancel_status = "cancel_timeout"
+            elif unresolved:
+                cancel_status = "outcome_unknown"
+            else:
+                cancel_status = "canceled"
             result = {
                 "execution_id": execution_id,
                 "attempt_id": state["attempt_id"],
                 "fencing_token": state["fencing_token"],
-                "status": "cancel_timeout" if outstanding else "canceled",
+                "status": cancel_status,
                 "control_status": final["status"],
-                "cleanup_complete": not outstanding,
+                "cleanup_complete": not outstanding and not unresolved,
                 "outstanding_resources": outstanding,
+                "unresolved_operations": unresolved,
                 "checkpoint_ref": final["checkpoint_ref"],
                 "usage": final["usage"],
                 "duplicate": False,
@@ -3732,7 +3921,7 @@ class DaemonServer:
                     store = self._get_task_store()
                     store.update_status(
                         task_id,
-                        "canceled" if not outstanding else "running",
+                        "canceled" if cancel_status == "canceled" else "running",
                         last_result=result,
                     )
                 except Exception as exc:
@@ -4622,11 +4811,16 @@ class DaemonServer:
         if not hasattr(self, "_task_store") or self._task_store is None:
             import os
 
-            db_path = os.environ.get(
-                "FUSION_TASK_DB",
-                str(studio_home() / "tasks.db"),
+            env_path = os.environ.get("FUSION_TASK_DB", "")
+            reopen_path = getattr(self, "_task_store_reopen_path", "")
+            db_path = (
+                reopen_path
+                or env_path
+                or getattr(self, "_task_store_path", "")
+                or str(studio_home() / "tasks.db")
             )
             self._task_store = TaskStore(db_path=db_path)
+            self._task_store_reopen_path = ""
         return self._task_store
 
     def _get_event_tree(self):

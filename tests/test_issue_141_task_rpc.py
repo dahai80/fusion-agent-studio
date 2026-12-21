@@ -148,6 +148,9 @@ class TestTaskStoreUnit:
         assert store.cancel("t1") is False
         store.submit(Task(task_id="t2", title="y", status=TASK_STATUS_COMPLETED))
         assert store.cancel("t2") is False
+        store.submit(Task(task_id="t3", title="z", status=TASK_STATUS_FAILED))
+        assert store.cancel("t3") is False
+        assert store.get("t3").status == TASK_STATUS_FAILED
 
     def test_rerun_increments_retry_and_resets(self, store):
         from agent_runtime.task_store import Task

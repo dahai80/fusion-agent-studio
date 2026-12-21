@@ -56,7 +56,7 @@ async def _team_with_task(daemon, tmp_path, **kw):
 def _fake_active_run(team_rt, task_id):
     # Harness run_member mounts the steer queue for the duration of a run;
     # tests mount it directly to simulate a running member.
-    team_rt._supplement_queues[task_id] = asyncio.Queue()
+    team_rt._supplement_queues[task_id] = [asyncio.Queue()]
 
 
 async def test_supplement_delivered_to_running_run(daemon, tmp_path):
@@ -73,7 +73,7 @@ async def test_supplement_delivered_to_running_run(daemon, tmp_path):
     assert res["supplement_id"] == "sp_1"
     assert res["steers_used"] == 1
     assert res["steer_cap"] == 3
-    note = team_rt._supplement_queues[task_id].get_nowait()
+    note = team_rt._supplement_queues[task_id][0].get_nowait()
     assert note == "[steer] operator note: tests only, skip migration"
 
 
@@ -87,7 +87,7 @@ async def test_supplement_lead_origin_prefix(daemon, tmp_path):
         {"team": "steer-team", "task_id": task_id, "content": "wrap up", "origin": "lead"},
     )
     assert res["status"] == "ok"
-    note = team_rt._supplement_queues[task_id].get_nowait()
+    note = team_rt._supplement_queues[task_id][0].get_nowait()
     assert note.startswith("[steer] lead note:")
 
 

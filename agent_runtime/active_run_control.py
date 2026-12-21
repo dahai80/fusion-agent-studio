@@ -237,6 +237,7 @@ class ActiveRunControl:
         terminal_usage_ref: str = "",
         outstanding_resources: list[str] | None = None,
         unresolved_operations: list[dict[str, Any]] | None = None,
+        _allow_drain_reconciliation: bool = False,
         checkpoint_ref: str = "",
         node_id: str = "",
         worktree_hash: str = "",
@@ -309,7 +310,27 @@ class ActiveRunControl:
                     bool(attempt_id) and attempt_id != state["attempt_id"]
                 )
                 if state["status"] in TERMINAL_STATES:
-                    stale = True
+                    unresolved = unresolved_operations or state["unresolved_operations"]
+                    resources = (
+                        outstanding_resources
+                        if outstanding_resources is not None
+                        else state["outstanding_resources"]
+                    )
+                    evidence_correction = (
+                        state["status"] == "canceled"
+                        and event_type == "outcome_unknown"
+                        and not stale
+                        and bool(unresolved or resources)
+                    )
+                    drain_reconciliation = (
+                        _allow_drain_reconciliation
+                        and state["status"] == "outcome_unknown"
+                        and event_type == "canceled"
+                        and not stale
+                        and not unresolved
+                        and set(resources) <= {"async_execution"}
+                    )
+                    stale = not (evidence_correction or drain_reconciliation)
                 accepted = not stale and not duplicate
                 if accepted and fencing_token != state["fencing_token"] and event_type != "accepted":
                     raise RunControlValidationError("new fencing generation requires accepted event")
@@ -456,6 +477,34 @@ class ActiveRunControl:
             except Exception:
                 self._conn.rollback()
                 raise
+
+    def reconcile_canceled_after_drain(self, execution_id: str) -> dict[str, Any] | None:
+        state = self.state(execution_id)
+        if state is None:
+            return None
+        if (
+            state["status"] != "outcome_unknown"
+            or state["unresolved_operations"]
+            or set(state["outstanding_resources"]) - {"async_execution"}
+        ):
+            logger.warning(
+                "cancel drain reconciliation rejected execution=%s status=%s unresolved=%d resources=%s",
+                execution_id,
+                state["status"],
+                len(state["unresolved_operations"]),
+                state["outstanding_resources"],
+            )
+            return state
+        return self.append(
+            execution_id,
+            "canceled",
+            fencing_token=state["fencing_token"],
+            attempt_id=state["attempt_id"],
+            outstanding_resources=[],
+            unresolved_operations=[],
+            reason="cancel drain reconciled",
+            _allow_drain_reconciliation=True,
+        )["state"]
 
     def begin_external_effect(
         self,

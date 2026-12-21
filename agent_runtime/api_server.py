@@ -1894,6 +1894,13 @@ async def v1_cancel_run(run_id: str):
             ErrorCode.INTERNAL_ERROR,
             detail=res.get("message", f"run not cancelable: {run_id}"),
         )
+    if isinstance(res, dict) and res.get("status") == "cancel_timeout":
+        logger.info("/v1/runs cancellation awaiting cleanup run_id=%s", run_id)
+        return {
+            "run_id": run_id,
+            "status": "cancel_timeout",
+            "cancellation": res.get("cancellation", {}),
+        }
     logger.info("/v1/runs canceled run_id=%s", run_id)
     return {"run_id": run_id, "status": "canceled"}
 
