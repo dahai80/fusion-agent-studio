@@ -403,6 +403,127 @@ class TeamsDispatcher(SubDispatcher):
             raise KeyError(f"team not registered: {name}")
         return team_rt
 
+    # ---------- operator identity overlay (#945) ----------
+
+    def _roster_store(self):
+        store = getattr(self, "_operator_roster", None)
+        if store is None:
+            from ..durable_roster import DurableRoster
+
+            store = DurableRoster()
+            self._operator_roster = store
+        return store
+
+    def _is_operator_identity(self, team_name: str, name: str) -> bool:
+        # Issue #945: roster identities carrying the "operator" capability
+        # become addressable through teams.* without being definition
+        # members. The kernel validates members only; the repo-side
+        # overlay extends addressing while preserving the same mailbox
+        # storage (kernel _inboxes + per-inbox disk files + state.json).
+        if not name:
+            return False
+        try:
+            row = self._roster_store().get(name)
+        except Exception as exc:
+            logger.warning("teams operator lookup failed name=%s err=%s", name, exc)
+            return False
+        if not row:
+            return False
+        caps = row.get("capabilities") or []
+        if "operator" not in caps:
+            return False
+        row_team = str(row.get("team", "") or "")
+        return not row_team or row_team == str(team_name or "")
+
+    @staticmethod
+    def _kernel_member(team_rt, name: str) -> bool:
+        if not name:
+            return False
+        try:
+            team_rt.definition.member(name)
+            return True
+        except Exception:
+            return False
+
+    def _addressable(self, team_rt, name: str) -> bool:
+        # Member OR operator-roster identity. Centralizes the resolution so
+        # every operator-aware path agrees on what counts as addressable.
+        if not name:
+            return False
+        try:
+            team_rt.definition.member(name)
+            return True
+        except Exception:
+            pass
+        return self._is_operator_identity(team_rt.definition.name, name)
+
+    def _require_addressable(self, team_rt, name: str) -> None:
+        # Mirror the kernel's member_unknown TeamStateError shape so the
+        # dispatcher's _error classifier keeps emitting reason_code
+        # member_unknown for unknown/non-operator identities.
+        from fusion_harness.team import TeamDefError
+        from fusion_harness.team_runtime import TeamStateError
+
+        if self._addressable(team_rt, name):
+            return
+        try:
+            team_rt.definition.member(name)
+        except TeamDefError as exc:
+            raise TeamStateError(str(exc))
+        raise TeamStateError("unknown member: %s" % name)
+
+    def _operator_send(self, team_rt, msg) -> dict:
+        # Issue #945: deliver through the kernel mailbox storage without the
+        # kernel's member-only validation. Same TeamMessage shape, same
+        # _persist_inbox durability, same msg_id generation as the kernel.
+        # Caller has already validated sender/recipient/mentions via
+        # _require_addressable.
+        import json as _json
+        import uuid as _uuid
+        from dataclasses import asdict as _asdict
+
+        if not msg.msg_id:
+            msg.msg_id = "msg_%s" % _uuid.uuid4().hex[:8]
+        record = _json.loads(_json.dumps(_asdict(msg), ensure_ascii=False))
+        team_rt._inboxes.setdefault(msg.recipient, []).append(record)
+        if not team_rt._persist_inbox(msg.recipient):
+            team_rt._inboxes[msg.recipient].pop()
+            logger.error(
+                "operator mailbox delivery failed recipient=%s team=%s",
+                msg.recipient,
+                team_rt.definition.name,
+            )
+            return {"delivered": False, "msg_id": msg.msg_id}
+        emit = getattr(team_rt, "_emit", None)
+        if callable(emit):
+            try:
+                emit(
+                    "team.msg.sent",
+                    {
+                        "from": msg.sender,
+                        "to": msg.recipient,
+                        "type": msg.type,
+                        "msg_id": msg.msg_id,
+                        "via": "operator_overlay",
+                    },
+                )
+            except Exception:
+                pass
+        logger.info(
+            "teams.send operator overlay team=%s from=%s to=%s type=%s msg_id=%s",
+            team_rt.definition.name,
+            msg.sender,
+            msg.recipient,
+            msg.type,
+            msg.msg_id,
+        )
+        return {"delivered": True, "msg_id": msg.msg_id}
+
+    def _operator_inbox(self, team_rt, member: str) -> list:
+        # Kernel inbox() validates definition.member; operator identities
+        # skip that check but read the same _inboxes dict.
+        return list(team_rt._inboxes.get(member, []))
+
     # ---------- member budget ledger (#859) ----------
 
     def _spend_ledger(self) -> dict:
@@ -932,7 +1053,24 @@ class TeamsDispatcher(SubDispatcher):
                 audio_ref=str(params.get("audio_ref", "") or ""),
                 transcript=str(params.get("transcript", "") or ""),
             )
-            outcome = team_rt.send(msg)
+            # #945: if either endpoint is an operator-roster identity (or a
+            # mention names one), the kernel's member-only send() would
+            # reject the message. Route through the overlay which writes
+            # the same mailbox storage. Pure member↔member traffic keeps
+            # using the kernel path unchanged.
+            needs_overlay = not (
+                self._kernel_member(team_rt, msg.sender)
+                and self._kernel_member(team_rt, msg.recipient)
+                and all(self._kernel_member(team_rt, m) for m in msg.mentions)
+            )
+            if needs_overlay:
+                self._require_addressable(team_rt, msg.sender)
+                self._require_addressable(team_rt, msg.recipient)
+                for m in msg.mentions:
+                    self._require_addressable(team_rt, m)
+                outcome = self._operator_send(team_rt, msg)
+            else:
+                outcome = team_rt.send(msg)
             delivered = (
                 bool(outcome.get("delivered")) if isinstance(outcome, dict) else bool(outcome)
             )
@@ -976,22 +1114,24 @@ class TeamsDispatcher(SubDispatcher):
     async def _handle_inbox(self, params: dict) -> dict:
         try:
             team_rt = self._require_team(params)
-            msgs = team_rt.inbox(str(params.get("member", "") or ""))
+            member = str(params.get("member", "") or "")
+            self._require_addressable(team_rt, member)
+            msgs = self._operator_inbox(team_rt, member)
         except Exception as e:
             return self._error(e)
         return {"status": "ok", "messages": msgs}
 
     # ---------- typed kernel inbox (#781) ----------
 
-    @staticmethod
-    def _typed_inbox_entries(team_rt, member: str, include_answered: bool) -> list:
+    def _typed_inbox_entries(self, team_rt, member: str, include_answered: bool) -> list:
         # #781: kernel-typed messages (plan_approval / shutdown_request)
         # surfaced as actionable inbox cards. A card is "answered" once a
         # reply with reply_to == msg_id sits in the ORIGINAL SENDER's inbox
         # (inbox_respond delivers the decision there — the kernel mailbox is
         # per-recipient, so the member's own inbox never shows the reply).
+        # #945: operator identities read through the same _inboxes dict.
         out = []
-        for m in team_rt.inbox(member):
+        for m in self._operator_inbox(team_rt, member):
             mtype = str(m.get("type", ""))
             if mtype not in TYPED_INBOX_TYPES:
                 continue
@@ -1001,7 +1141,8 @@ class TeamsDispatcher(SubDispatcher):
             if msg_id and sender:
                 try:
                     answered = any(
-                        str(r.get("reply_to", "")) == msg_id for r in team_rt.inbox(sender)
+                        str(r.get("reply_to", "")) == msg_id
+                        for r in self._operator_inbox(team_rt, sender)
                     )
                 except Exception:
                     answered = False
@@ -1017,7 +1158,7 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             member = str(params.get("member", "") or "")
-            team_rt.definition.member(member)  # typed member_unknown on miss
+            self._require_addressable(team_rt, member)
             include_answered = bool(params.get("answered", False))
             entries = self._typed_inbox_entries(team_rt, member, include_answered)
         except Exception as e:
@@ -1088,7 +1229,7 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             member = str(params.get("member", "") or "")
-            team_rt.definition.member(member)
+            self._require_addressable(team_rt, member)
             message_id = str(params.get("message_id", "") or "")
             decision_raw = str(params.get("decision", "") or "").strip().lower()
             decision = {
@@ -1103,7 +1244,7 @@ class TeamsDispatcher(SubDispatcher):
                 )
             if not message_id.startswith("msg_"):
                 raise ValueError("message_id must be a msg_id (msg_...): %r" % message_id)
-            inbox = team_rt.inbox(member)
+            inbox = self._operator_inbox(team_rt, member)
             target = next((m for m in inbox if str(m.get("msg_id", "")) == message_id), None)
             if target is None:
                 raise ValueError("message not in member inbox: %s" % message_id)
@@ -1116,7 +1257,8 @@ class TeamsDispatcher(SubDispatcher):
             sender = str(target.get("sender", ""))
             try:
                 already = any(
-                    str(m.get("reply_to", "")) == message_id for m in team_rt.inbox(sender)
+                    str(m.get("reply_to", "")) == message_id
+                    for m in self._operator_inbox(team_rt, sender)
                 )
             except Exception:
                 already = False  # sender inbox unreadable; respond still idempotent-guarded by the card scan
@@ -1138,7 +1280,18 @@ class TeamsDispatcher(SubDispatcher):
                 body=decision,
                 reply_to=message_id,
             )
-            outcome = team_rt.send(reply)
+            # #945: replies involving an operator identity route through the
+            # overlay so the kernel's member-only send() does not reject.
+            needs_overlay = not (
+                self._kernel_member(team_rt, reply.sender)
+                and self._kernel_member(team_rt, reply.recipient)
+            )
+            if needs_overlay:
+                self._require_addressable(team_rt, reply.sender)
+                self._require_addressable(team_rt, reply.recipient)
+                outcome = self._operator_send(team_rt, reply)
+            else:
+                outcome = team_rt.send(reply)
             delivered = (
                 bool(outcome.get("delivered")) if isinstance(outcome, dict) else bool(outcome)
             )
