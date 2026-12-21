@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.24 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.26 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/bc/af/b1466b34ccac3d4b3f7e190fe3ebb4f493f27d357dee0411f529fcef983c/fusion_agent_studio-0.19.24.tar.gz"
-  sha256 "34d94ce4ed9374282408f038992a0378a6860f1070905f2cb64d149b17f5931a"
+  url "https://files.pythonhosted.org/packages/e9/46/7373cf38a51148e6a43d2e238381bdf4cd119305692810a7ddd93f7602fe/fusion_agent_studio-0.19.26.tar.gz"
+  sha256 "7935684d8717c7695a9d0917308d79c4de24b28941678df552a232e1bbcc2f23"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -57,8 +57,8 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/f9/3a/6a75da06cb28e7e59588d6b856e5456b08a7cebf0e6009a7283b52e8e04d/fastapi-0.168.1-py3-none-any.whl"
-    sha256 "8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e"
+    url "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl"
+    sha256 "8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
@@ -69,12 +69,12 @@ class FusionAgentStudio < Formula
     sha256 "55e144455d254a0cc3dd40a41a06507855452359a29b06953dc81686a71cf45f"
   end
   resource "fusion-core" do
-    url "https://files.pythonhosted.org/packages/f5/c2/79510f0588515add7e651a38baeb86dbd31c948b7bbbace61817b9a437b0/fusion_core-0.18.1-py3-none-any.whl"
-    sha256 "943fe022e990a0f6022e4c406f1e0d912be0c37d93132164e7e7ff278b5e0e1c"
+    url "https://files.pythonhosted.org/packages/1c/17/4815548d633f49f50e04a7074de12604d34304b2e0b2a4440c62339cb7f7/fusion_core-0.18.2-py3-none-any.whl"
+    sha256 "a446c1efafd8f1ce3024799f5e1456b84a23e616fa86e2f7c99227a64708cca0"
   end
   resource "fusion-harness" do
-    url "https://files.pythonhosted.org/packages/f1/0b/61b2a31c2b616e34a4e805227296a88c4edeff7895cb7d52b13a2a9904a6/fusion_harness-0.52.2-py3-none-any.whl"
-    sha256 "8a57390c0fd6d2933afe190660700d876071ae3bd8b1f1d6076ce518720ab5ad"
+    url "https://files.pythonhosted.org/packages/e0/9d/a9adfe0983c8c3887b2d3668c76352808fb018b1736090928fbf0d4cfee8/fusion_harness-0.60.1-py3-none-any.whl"
+    sha256 "5c603b039c4c47a40688f8cbeabea5c5b4106ae1885ae596d901b33730cb8b8e"
   end
   resource "h11" do
     url "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl"
@@ -97,8 +97,8 @@ class FusionAgentStudio < Formula
     sha256 "d1d864bdcc5bc0e1cbd1d0c2a4ade7ce7e5474955440a60fb1fd6d0196657fdb"
   end
   resource "opentelemetry-api" do
-    url "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl"
-    sha256 "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+    url "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl"
+    sha256 "fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e"
   end
   resource "propcache" do
     url "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl"
@@ -113,8 +113,8 @@ class FusionAgentStudio < Formula
     sha256 "f9a49d8103df362272c625641a4f7b104ae584db21d0f1eec3b7a5d0d7750ed8"
   end
   resource "starlette" do
-    url "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl"
-    sha256 "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+    url "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl"
+    sha256 "90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1"
   end
   resource "typing_extensions" do
     url "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
