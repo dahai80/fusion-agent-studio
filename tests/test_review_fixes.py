@@ -59,7 +59,7 @@ class TestVectorRetrievalStrategySessionReuse:
         mock_session = AsyncMock()
         mock_session.closed = False
         self.strategy._session = mock_session
-        mock_session.get = AsyncMock(side_effect=Exception("conn refused"))
+        mock_session.get = MagicMock(side_effect=Exception("conn refused"))
         assert await self.strategy.is_available() is False
 
 

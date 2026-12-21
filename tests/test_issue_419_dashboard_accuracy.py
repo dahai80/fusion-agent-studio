@@ -102,6 +102,21 @@ class TestIssue419DashboardDedupe:
 
 class TestIssue419DashboardCounters:
     @pytest.mark.asyncio
+    async def test_budget_alerts_use_budget_status_contract(self, daemon):
+        from agent_runtime.token_budget import TokenBudget
+
+        daemon._token_budget = TokenBudget(max_tokens=100, spent_tokens=96)
+        dispatcher = InfraDispatcher(daemon)
+        overview = await dispatcher._handle_dashboard_overview({})
+        alert_list = await dispatcher._handle_alert_list({})
+        assert [alert["type"] for alert in overview["alerts"]] == ["budget"]
+        assert "96%" in overview["alerts"][0]["message"]
+        assert [alert["id"] for alert in alert_list["alerts"]] == [
+            "budget-warning",
+            "budget-critical",
+        ]
+
+    @pytest.mark.asyncio
     async def test_task_runs_count_as_requests_and_tokens(self, daemon):
         now = time.time()
         exec_id = "exec-419-tokens"

@@ -59,16 +59,20 @@ def test_should_compact_level_matrix():
             context_window=200,
             warning_buffer=100,
             error_buffer=40,
-            manual_buffer=150,
+            manual_buffer=10,
             keep_recent_rounds=1,
         )
     )
     assert c.should_compact([{"role": "user", "content": "x"}]) == "none"
-    m_manual = [{"role": "user", "content": "a" * 200}]
+    m_manual = [{"role": "user", "content": "a" * 800}]
     assert c.should_compact(m_manual) == "manual"
-    m_warn = [{"role": "user", "content": "a" * 400}]
+    # Issue #359 tier order: manual (smallest buffer) first, then error,
+    # then warning. warning_threshold=100, error_threshold=160,
+    # manual_threshold=50 for this config, so tier probes must sit in
+    # non-overlapping token bands: warning [100,160), error [160,inf).
+    m_warn = [{"role": "user", "content": "a" * 480}]
     assert c.should_compact(m_warn) == "warning"
-    m_err = [{"role": "user", "content": "a" * 1000}]
+    m_err = [{"role": "user", "content": "a" * 680}]
     assert c.should_compact(m_err) == "error"
 
 

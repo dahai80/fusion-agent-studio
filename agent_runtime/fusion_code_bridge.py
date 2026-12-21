@@ -57,6 +57,33 @@ class FusionCodeBridge:
         self.default_timeout = default_timeout
         self._process: asyncio.subprocess.Process | None = None
 
+    async def _terminate_and_reap(
+        self,
+        proc: asyncio.subprocess.Process | None,
+        grace: float = 5.0,
+    ) -> None:
+        """Kill and reap a child process so its transport __del__ never
+        fires after the event loop has closed (TEST-002)."""
+        if proc is None or proc.returncode is not None:
+            return
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        except Exception:
+            logger.debug("fusion-code kill failed", exc_info=True)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=grace)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "fusion-code child %s did not reap within %.0fs; leaving it "
+                "to the child watcher",
+                getattr(proc, "pid", "?"),
+                grace,
+            )
+        except Exception:
+            logger.debug("fusion-code reap failed", exc_info=True)
+
     async def execute(self, task: CodeTask) -> CodeResult:
         """Execute a task via fusion-code subprocess."""
         working_dir = task.working_dir or self.default_working_dir
@@ -102,8 +129,7 @@ class FusionCodeBridge:
 
         except asyncio.TimeoutError:
             logger.warning("fusion-code timed out after %.0fs", timeout)
-            if self._process and self._process.returncode is None:
-                self._process.kill()
+            await self._terminate_and_reap(self._process)
             return CodeResult(
                 output="",
                 exit_code=-1,
@@ -112,6 +138,7 @@ class FusionCodeBridge:
             )
         except Exception as e:
             logger.exception("fusion-code execution failed")
+            await self._terminate_and_reap(self._process)
             return CodeResult(
                 output="",
                 exit_code=-1,
@@ -129,6 +156,7 @@ class FusionCodeBridge:
         cmd = self._build_command(task)
         logger.info("Streaming fusion-code: %s", " ".join(cmd[:5]))
 
+        proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -151,13 +179,14 @@ class FusionCodeBridge:
             await asyncio.wait_for(proc.wait(), timeout=1.0)
 
         except asyncio.TimeoutError:
-            if self._process and self._process.returncode is None:
-                self._process.kill()
+            pass
         except Exception:
             logger.exception("fusion-code stream failed")
-            if self._process and self._process.returncode is None:
-                self._process.kill()
         finally:
+            # Covers every exit: normal completion (no-op), timeout,
+            # exception, and consumer aclose() (GeneratorExit passes
+            # through here and must not orphan the child).
+            await self._terminate_and_reap(proc)
             self._process = None
 
     async def cancel(self) -> None:
@@ -168,7 +197,7 @@ class FusionCodeBridge:
             try:
                 await asyncio.wait_for(self._process.wait(), timeout=5.0)
             except asyncio.TimeoutError:
-                self._process.kill()
+                await self._terminate_and_reap(self._process)
 
     def is_available(self) -> bool:
         """Check if fusion-code binary exists and is executable."""

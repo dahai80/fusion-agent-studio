@@ -51,7 +51,11 @@ def test_estimate_tokens_and_thresholds():
     )
     assert c.estimate_tokens([{"role": "user", "content": "a" * 400}]) == 100
     assert c.should_compact([{"role": "user", "content": "a" * 40}]) == "none"
-    assert c.should_compact([{"role": "user", "content": "a" * 400}]) == "error"
+    # Issue #359: the manual tier (smallest buffer) is checked first, so
+    # 100 tokens >= manual_threshold(90) reports "manual", not "error".
+    assert c.should_compact([{"role": "user", "content": "a" * 400}]) == "manual"
+    # Error tier: 75 tokens sits between error_threshold(50) and manual_threshold(90).
+    assert c.should_compact([{"role": "user", "content": "a" * 300}]) == "error"
 
 
 def test_microcompact_truncates_tool_results():

@@ -785,6 +785,9 @@ class TaskStore:
         if status not in _VALID_STATUSES:
             logger.warning("invalid status=%s, ignore", status)
             return False
+        if task.status == TASK_STATUS_CANCELED and status != TASK_STATUS_CANCELED:
+            logger.warning("Task %s is canceled; ignoring late status=%s", task_id, status)
+            return False
         task.status = status
         task.updated_at = time.time()
         if status == TASK_STATUS_RUNNING:
@@ -811,7 +814,11 @@ class TaskStore:
         task = self._get_task(task_id)
         if not task:
             return False
-        if task.status in (TASK_STATUS_COMPLETED, TASK_STATUS_CANCELED):
+        if task.status in (
+            TASK_STATUS_COMPLETED,
+            TASK_STATUS_FAILED,
+            TASK_STATUS_CANCELED,
+        ):
             return False
         return self.update_status(task_id, TASK_STATUS_CANCELED)
 

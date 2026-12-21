@@ -116,9 +116,12 @@ def check_run_budget(
     prompt = int(usage.get("prompt_tokens", 0) or 0)
     completion = int(usage.get("completion_tokens", 0) or 0)
     reasoning = int(usage.get("reasoning_tokens", 0) or 0)
-    # reasoning tokens are billed as completion on serving engines.
-    total_tokens = prompt + completion + reasoning
-    cost = estimate_run_cost(model, prompt, completion + reasoning)
+    # Serving engines include reasoning in completion_tokens; keep this run
+    # budget consistent with TokenBudget and avoid charging it twice.
+    total_tokens = prompt + completion
+    cost = estimate_run_cost(model, prompt, completion)
+    if reasoning:
+        logger.debug("run budget reasoning tokens included in completion: %d", reasoning)
     dims: list[str] = []
     if budget.max_tokens > 0 and total_tokens >= budget.max_tokens:
         dims.append("max_tokens")

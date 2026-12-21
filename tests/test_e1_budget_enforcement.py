@@ -87,13 +87,23 @@ class TestCheckRunBudget:
         s = check_run_budget(RunBudget(max_wall_s=5), {}, elapsed_s=6)
         assert s.exceeded and s.dims == ["max_wall_s"]
 
-    def test_reasoning_tokens_counted(self):
+    def test_reasoning_tokens_are_included_in_completion(self):
         s = check_run_budget(
-            RunBudget(max_tokens=100),
-            {"prompt_tokens": 80, "completion_tokens": 10, "reasoning_tokens": 10},
+            RunBudget(max_tokens=99),
+            {"prompt_tokens": 70, "completion_tokens": 20, "reasoning_tokens": 10},
             elapsed_s=1,
         )
-        assert s.exceeded
+        assert not s.exceeded
+        assert s.spent_tokens == 90
+
+    def test_reasoning_tokens_not_double_counted(self):
+        s = check_run_budget(
+            RunBudget(max_tokens=101),
+            {"prompt_tokens": 80, "completion_tokens": 20, "reasoning_tokens": 10},
+            elapsed_s=1,
+        )
+        assert not s.exceeded
+        assert s.spent_tokens == 100
 
     def test_default_rates_zero_cost_never_exceeds(self):
         s = check_run_budget(RunBudget(max_cost_usd=0.0), {"prompt_tokens": 10**9}, elapsed_s=1)

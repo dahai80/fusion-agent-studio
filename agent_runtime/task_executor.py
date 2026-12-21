@@ -272,12 +272,19 @@ class TaskExecutor:
         # bookkeeping stays in one place.
         store = self._daemon._get_task_store()
         deadline = time.time() + _TERMINAL_WAIT_CAP
-        while time.time() < deadline and not self._stopping:
+        while not self._stopping:
             task = store.get(task_id)
             if task is None or task.status in _TERMINAL_STATUSES:
                 return
+            if time.time() >= deadline:
+                logger.warning(
+                    "TaskExecutor terminal wait exceeded %ss for task %s; "
+                    "keeping claim and execution slot",
+                    _TERMINAL_WAIT_CAP,
+                    task_id,
+                )
+                deadline = time.time() + _TERMINAL_WAIT_CAP
             await asyncio.sleep(_TERMINAL_POLL_INTERVAL)
-        logger.warning("TaskExecutor terminal wait capped for task %s", task_id)
 
     async def _finalize(self, task_id: str) -> None:
         store = self._daemon._get_task_store()
@@ -285,10 +292,19 @@ class TaskExecutor:
         if task is None:
             return
         status = task.status
+        if status not in _TERMINAL_STATUSES:
+            logger.warning(
+                "TaskExecutor skip finalize for non-terminal task %s status=%s",
+                task_id,
+                status,
+            )
+            return
         await self._broadcast(
-            "task.completed"
-            if status == "completed"
-            else ("task.failed" if status == "failed" else "task.canceled"),
+            {
+                "completed": "task.completed",
+                "failed": "task.failed",
+                "canceled": "task.canceled",
+            }[status],
             {
                 "task_id": task_id,
                 "status": status,

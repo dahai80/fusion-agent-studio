@@ -927,9 +927,16 @@ class CronManager:
         if handler:
             try:
                 result = await asyncio.wait_for(handler(job), timeout=timeout or None)
-                exe.status = "success"
-                exe.result_preview = str(result)[:200] if result else ""
-                job.retry_count = 0
+                if isinstance(result, dict) and result.get("status") == "failed":
+                    exe.status = "failed"
+                    exe.error = str(result.get("error") or "cron handler reported failure")[:500]
+                    logger.error("Cron job %s handler returned failure: %s", job.id, exe.error)
+                    self._handle_retry(job)
+                    self._notify_failure(job, exe)
+                else:
+                    exe.status = "success"
+                    exe.result_preview = str(result)[:200] if result else ""
+                    job.retry_count = 0
             except asyncio.TimeoutError:
                 logger.warning("Cron job %s timed out after %.0fs", job.id, timeout)
                 exe.status = "failed"

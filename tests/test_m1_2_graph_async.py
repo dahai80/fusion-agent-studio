@@ -16,11 +16,7 @@ import tempfile
 import pytest
 
 from agent_runtime.daemon_server import DaemonServer
-from agent_runtime.task_store import (
-    TASK_STATUS_CANCELED,
-    TASK_STATUS_COMPLETED,
-    TaskStore,
-)
+from agent_runtime.task_store import TASK_STATUS_COMPLETED, TaskStore
 
 
 def _mlx_reachable() -> bool:
@@ -292,7 +288,7 @@ class TestGraphStatus:
 
 class TestGraphCancel:
     @pytest.mark.asyncio
-    async def test_cancel_active_execution(self, daemon):
+    async def test_cancel_active_execution_preserves_unknown_tool_outcome(self, daemon):
         _make_slow_graph(daemon, "g-cancel", seconds=20)
         resp = await _rpc_call(
             daemon.socket_path,
@@ -306,10 +302,13 @@ class TestGraphCancel:
             "graph.cancel",
             {"execution_id": execution_id, "reason": "test"},
         )
-        assert cancel_resp["result"]["status"] == "cancelled"
+        assert cancel_resp["result"]["status"] == "outcome_unknown"
 
-        final = await _wait_for_status(daemon.socket_path, execution_id, "cancelled", timeout=5)
-        assert final["status"] == "cancelled", f"expected cancelled, got {final}"
+        final = await _wait_for_status(
+            daemon.socket_path, execution_id, "outcome_unknown", timeout=5
+        )
+        assert final["status"] == "outcome_unknown", f"expected unknown outcome, got {final}"
+        assert final["control"]["unresolved_operations"]
 
         ev_path = daemon._evidence_path(execution_id, "default")
         assert ev_path.exists()
@@ -322,7 +321,9 @@ class TestGraphCancel:
         assert "execution.cancelled" in types
 
     @pytest.mark.asyncio
-    async def test_cancel_task_writeback_canceled(self, daemon, tmp_path):
+    async def test_cancel_task_writeback_preserves_unknown_tool_outcome(
+        self, daemon, tmp_path
+    ):
         _make_slow_graph(daemon, "g-cancel-tw", seconds=20)
         sub = await _rpc_call(
             daemon.socket_path,
@@ -338,17 +339,22 @@ class TestGraphCancel:
         )
         execution_id = resp["result"]["execution_id"]
 
-        await _rpc_call(
+        cancel_resp = await _rpc_call(
             daemon.socket_path,
             "graph.cancel",
             {"execution_id": execution_id},
         )
-        final = await _wait_for_status(daemon.socket_path, execution_id, "cancelled", timeout=5)
-        assert final["status"] == "cancelled"
+        assert cancel_resp["result"]["status"] == "outcome_unknown"
+        final = await _wait_for_status(
+            daemon.socket_path, execution_id, "outcome_unknown", timeout=5
+        )
+        assert final["status"] == "outcome_unknown"
 
         get = await _rpc_call(daemon.socket_path, "task.get", {"task_id": task_id})
         task = get["result"]["task"]
-        assert task["status"] == TASK_STATUS_CANCELED
+        assert task["status"] == "running"
+        assert task["last_result"]["control_status"] == "outcome_unknown"
+        assert task["last_result"]["cleanup_complete"] is False
 
     @pytest.mark.asyncio
     async def test_cancel_unknown_execution(self, daemon):
