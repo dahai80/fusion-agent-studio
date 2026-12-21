@@ -381,20 +381,47 @@ class TeamLead:
 
     # ---------- board ops ----------
 
+    @staticmethod
+    def _step_fingerprint(step_text: str, assignee_hint: str) -> tuple[str, str]:
+        # Issue #947: the verdict LLM re-states the remaining plan each
+        # round; without a stable fingerprint every round inserts fresh
+        # rows for the same work. Normalize whitespace + case so trivial
+        # rewrites still match. Done tasks are excluded at lookup so a
+        # genuinely-redoable step can be re-created.
+        normalized = " ".join(step_text.lower().split())
+        return (normalized, assignee_hint)
+
     def _create_tasks_from_plan(self, ledger: dict) -> list[str]:
         from fusion_harness.team_runtime import TeamTask
 
         valid_names = {m.name for m in self.team_rt.definition.members}
+        # Build the dedupe index once per call: existing non-done tasks
+        # keyed by fingerprint. First-seen (lowest insertion order) wins
+        # so the canonical id stays stable across rounds.
+        existing: dict[tuple[str, str], str] = {}
+        for tid, t in self.team_rt._tasks.items():
+            if t.status == "done":
+                continue
+            key = self._step_fingerprint(str(t.title or ""), str(t.assignee or ""))
+            existing.setdefault(key, tid)
         ids: list[str] = []
         for step in ledger.get("plan", []):
             hint = str(step.get("assignee_hint", "") or "")
+            step_text = str(step.get("step", ""))
+            key = self._step_fingerprint(step_text, hint)
+            reused = existing.get(key)
+            if reused is not None:
+                ids.append(reused)
+                continue
             task = TeamTask(
-                title=str(step.get("step", ""))[:200],
+                title=step_text[:200],
                 detail="lead plan step",
                 assignee=hint if hint in valid_names else None,
                 episodes=[self.lead_id],
             )
-            ids.append(self.team_rt.add_task(task))
+            new_id = self.team_rt.add_task(task)
+            existing[key] = new_id
+            ids.append(new_id)
         for i, step in enumerate(ledger.get("plan", [])):
             deps = [
                 ids[d]
