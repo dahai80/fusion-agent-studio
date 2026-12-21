@@ -359,7 +359,13 @@ async def test_terminal_subprocess_cancellation_kills_process_group():
     tool = TerminalTool()
     marker = Path(f"/tmp/issue903-child-{uuid.uuid4().hex}")
     command = f"sleep 30 & echo $! > {marker}; wait"
-    running = asyncio.create_task(tool.execute(command=command, timeout=60))
+    # #903: pin the local backend — the test asserts host-side process-group
+    # kill semantics. With Docker present, workspace="auto" resolves the
+    # container backend and the marker file lands inside the throwaway
+    # container, never on the host, so the start-wait would time out.
+    running = asyncio.create_task(
+        tool.execute(command=command, timeout=60, workspace="local")
+    )
     deadline = time.monotonic() + 3
     while not marker.exists() and time.monotonic() < deadline:
         await asyncio.sleep(0.02)
