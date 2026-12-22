@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.26 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.27 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/e9/46/7373cf38a51148e6a43d2e238381bdf4cd119305692810a7ddd93f7602fe/fusion_agent_studio-0.19.26.tar.gz"
-  sha256 "7935684d8717c7695a9d0917308d79c4de24b28941678df552a232e1bbcc2f23"
+  url "https://files.pythonhosted.org/packages/08/7d/618a8d187bf8d1b1df25044d933f9ffe9ebb56cd1c318f37630d064339ae/fusion_agent_studio-0.19.27.tar.gz"
+  sha256 "5b0a5b4b8501f7c8f863f6fc8fe368ce195f5f8e7ecd7e52330606a93a6ca3d2"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -57,8 +57,8 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl"
-    sha256 "8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb"
+    url "https://files.pythonhosted.org/packages/39/36/29dcafbb49f78f9aa9b421c2f3594de4490cff8e69edeb464cdf4ce4b2ae/fastapi-0.168.4-py3-none-any.whl"
+    sha256 "93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
@@ -73,8 +73,8 @@ class FusionAgentStudio < Formula
     sha256 "a446c1efafd8f1ce3024799f5e1456b84a23e616fa86e2f7c99227a64708cca0"
   end
   resource "fusion-harness" do
-    url "https://files.pythonhosted.org/packages/e0/9d/a9adfe0983c8c3887b2d3668c76352808fb018b1736090928fbf0d4cfee8/fusion_harness-0.60.1-py3-none-any.whl"
-    sha256 "5c603b039c4c47a40688f8cbeabea5c5b4106ae1885ae596d901b33730cb8b8e"
+    url "https://files.pythonhosted.org/packages/c0/b3/65ce294f4297d2dd6221c3fc21d12b7a1406947135e8c68b7a4c27494fc9/fusion_harness-0.70.3-py3-none-any.whl"
+    sha256 "06ab80bdef403738bfb4960a2e64979366ce8e68cb954dda8fa19a9acf6454d5"
   end
   resource "h11" do
     url "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl"
