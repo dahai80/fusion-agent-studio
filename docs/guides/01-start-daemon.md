@@ -69,6 +69,8 @@ running (PID 12345, socket=/tmp/fusion-studio.sock)
 ```
 未运行时打印 `not running` 并退出 1。健康判定 = 进程存活 **且** socket 文件存在。
 
+> #957：`start.sh start` 在进程存活但 UDS 不可用时**不再**误报 `already running`。健康判定沿用 `is_healthy`；进程在但 UDS 缺失时 start 会先 `stop` 再拉起新 daemon，让 supervisor 的有界恢复真正能恢复消费者可用性。
+
 进一步用 RPC 探活（最小调用器见 [索引页](./README.md#最小-rpc-调用脚手架)）：
 
 ```python
@@ -82,6 +84,16 @@ async def main():
 
 
 asyncio.run(main())
+```
+
+### 有界恢复探针（supervisor 用）
+
+`daemon.active_sessions` 是与 `ping` 同一 pre-auth allowlist 的 count-only 探针，只返回 `{"active_sessions": <int>}`，**不携带** `ws_token`、`api_key` 等任何敏感字段，仅在 peer-uid 校验过的 UDS 控制面上可用。supervisor 在 operator 请求的 restart/drain/rollout 前用它判断是否有活跃会话，避免误杀。它**不**用于拉起会话或分发任务。
+
+```python
+r = await rpc("daemon.active_sessions")
+assert set(r.keys()) == {"active_sessions"}
+print(r["active_sessions"])  # int, >= 0
 ```
 
 ## 4. 停止 / 重启
