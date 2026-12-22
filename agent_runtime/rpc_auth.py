@@ -54,6 +54,11 @@ PRE_AUTH_ALLOWLIST = frozenset(
         "auth.login",
         "ping",
         "daemon.ping",
+        # #957: count-only active-session probe for supervisor restart
+        # decisions — same UDS-only pre-auth posture as ping, returns no
+        # secret material, intentionally does not include ws_token or the
+        # wider daemon.status payload.
+        "daemon.active_sessions",
         "rpc.discover",
         "apikey.loopback_create",
         "apikey.loopback_rotate",

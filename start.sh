@@ -125,9 +125,24 @@ check_port_registry() {
 }
 
 start() {
-    if is_running; then
-        log_info "agent-studio already running (PID $(get_pid))"
+    if is_healthy; then
+        # #957: no-op start only counts as "ready" when the UDS socket is
+        # also present. A live process with a missing/unresponsive UDS must
+        # NOT report success — that would let supervisor recovery log
+        # "recovered" while JSON-RPC consumers still cannot connect.
+        log_info "agent-studio already running and healthy (PID $(get_pid), socket=${SOCKET})"
         exit 0
+    fi
+    if is_running; then
+        # #957: process alive but UDS unhealthy — the existing daemon is not
+        # serving JSON-RPC consumers, so treat it as a stale process and
+        # replace it under our own lifecycle ownership instead of returning
+        # a false-success "already running". This path is what lets bounded
+        # supervisor recovery actually restore readiness.
+        local stale_pid
+        stale_pid=$(get_pid)
+        log_warn "agent-studio process running (PID ${stale_pid:-unknown}) but UDS unhealthy — replacing with a fresh daemon"
+        stop || true
     fi
     mkdir -p "$LOG_DIR"
     # 审计 P1-28: 启动前轮转旧日志, 防 stdout/stderr 持续追加无限增长.

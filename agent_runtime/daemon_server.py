@@ -1643,6 +1643,7 @@ class DaemonServer:
             "auth.login": self._handle_auth_login,
             "daemon.ping": self._handle_daemon_ping,
             "daemon.status": self._handle_daemon_status,
+            "daemon.active_sessions": self._handle_daemon_active_sessions,
             "daemon.shutdown": self._handle_daemon_shutdown,
             "rpc.discover": self._handle_rpc_discover,
             "tool.call": self._handle_tool_call,
@@ -1860,6 +1861,15 @@ class DaemonServer:
 
     async def _handle_daemon_ping(self, params: dict) -> dict:
         return {"pong": True, "timestamp": time.time(), "daemon": True}
+
+    async def _handle_daemon_active_sessions(self, params: dict) -> dict:
+        # #957: count-only liveness probe for supervisor restart/drain/rollout
+        # decisions. Allowlisted pre-auth alongside `ping`/`daemon.ping` on the
+        # peer-uid-verified UDS control plane only — the response deliberately
+        # excludes ws_token/api_key/socket metadata so operators (or supervisor
+        # logs) cannot scrape secrets out of a health check.
+        return {"active_sessions": len(self._active_executions)}
+
 
     async def _handle_daemon_status(self, params: dict) -> dict:
         return {
