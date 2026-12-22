@@ -7,7 +7,7 @@ Patch release. Lands the core-boundary audit repairs, a UDS-aware daemon lifecyc
 | Area | Before | After |
 |---|---|---|
 | `start.sh start` | Returned success when the daemon process was alive, even with a missing or unresponsive UDS socket | Early-exit now gates on `is_healthy` (process AND socket); process-only state triggers stop+start so supervisor recovery actually restores consumer-facing readiness (#957) |
-| Supervisor liveness probe | Supervisor had to call `daemon.status` (which exposes `ws_token` and other secrets) to learn active-session count | New `daemon.active_sessions` RPC returns exactly `{"active_sessions": <int>}` — no `ws_token`, no `api_key`, no socket metadata. Allowlisted pre-auth alongside `ping`/`daemon.ping` on the peer-uid-verified UDS control plane only (#957) |
+| Supervisor liveness probe | Supervisor had to call `daemon.status` (which exposes `ws_token` and other secrets) to learn active-session count | New `daemon.active_sessions` RPC returns exactly `{"active_sessions": int}` — no `ws_token`, no `api_key`, no socket metadata. Allowlisted pre-auth alongside `ping`/`daemon.ping` on the peer-uid-verified UDS control plane only (#957) |
 | Dashboard budget alerts | Read an awaitable or a nonexistent field (AS-001) | Read the resolved value |
 | Run budget | Double-counted reasoning tokens (AS-002) | Reasoning tokens counted once |
 | Team quota | Skipped enforcement when the key had no individual cap (GW-004) | Team quota always enforced |
