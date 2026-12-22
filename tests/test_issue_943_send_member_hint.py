@@ -22,7 +22,13 @@ async def _run(daemon, method, params=None):
 
 
 @pytest.fixture
-def daemon(tmp_path):
+def daemon(tmp_path, monkeypatch):
+    # teams.register restores persisted teams from studio_home()/teams-state
+    # before handling the request; a stale global "pair" team (written by a
+    # previous suite run or another test file) makes register a no-op via
+    # "team already registered" and the send calls then hit the stale roster.
+    # Isolate the studio home like test_issue_945 does.
+    monkeypatch.setenv("FUSION_AGENT_STUDIO_HOME", str(tmp_path / "home"))
     return DaemonServer(
         socket_path=str(tmp_path / "test.sock"),
         store_path=str(tmp_path / "store.db"),
