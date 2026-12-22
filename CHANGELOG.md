@@ -22,6 +22,12 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+## 0.19.27 (2026-12-22)
+
+- feat(daemon): #957 UDS-aware `start.sh start` no longer reports success when the daemon process is alive but the UDS socket is missing or unresponsive — supervisor bounded recovery now actually restores consumer-facing readiness. New count-only `daemon.active_sessions` RPC joins the pre-auth allowlist (UDS-only) for operator-requested restart/drain/rollout decisions; response carries no secrets (no `ws_token`, no `api_key`). / `start.sh start` 现在在进程存活但 UDS 缺失时不再误报 already running；新增 count-only 探针 `daemon.active_sessions` 供 supervisor 在 restart/drain/rollout 前查询活跃会话数。
+- test: #956 isolate `studio_home` for issue-943 team send tests — fixes the single-process coverage job where stale `pair` team state leaked into the test fixture. / 隔离 issue-943 测试的 studio_home，修复单进程 coverage job 中 stale pair 团队状态污染。
+- fix(runtime): #955 audit boundary repairs — AS-001 dashboard budget alerts, AS-002 run budget double-count reasoning tokens, GW-004 team quota without per-key cap, AS-004 cron dispatch failure history + retry counter, AS-005 TaskExecutor wait-cap false cancellation, AS-006 subagent cancellation drain, TEST-002 `FusionCodeBridge._terminate_and_reap`. / 核心边界审计修复：budget/lifecycle/handoff/streaming。
+
 ## 0.19.26 (2026-12-21)
 
 - chore: supersede v0.19.25. v0.19.25 was published from a pre-merge release branch and lacks the teams hardening fixes #943/#945/#946/#947. v0.19.26 contains the full set on main. All v0.19.25 changelog entries below carry forward into v0.19.26. / v0.19.26 取代 v0.19.25；v0.19.25 在合并前从 release 分支发布，遗漏 #943/#945/#946/#947 四项 teams 修复，v0.19.26 包含 main 上全部修复。
