@@ -248,3 +248,19 @@ def test_send_session_not_found(engine):
 def test_get_linear_branch_empty():
     s = ChatSession()
     assert s.get_linear_branch() == []
+
+
+def test_delete_session_store_only_row(engine):
+    # issue #960: a session present only in the store (not in the engine
+    # cache) must still report deleted=True — the store row IS removed, so
+    # returning False misled callers (cleanup ops saw {"deleted": false}).
+    import time
+
+    from agent_runtime.chat_engine import ChatSession
+
+    stale = ChatSession(id="stale-row-960", title="stale", created_at=time.time())
+    engine.store.save_chat_session(stale)
+    assert engine.get_session(stale.id) is not None
+    engine._sessions.pop(stale.id, None)
+    assert engine.delete_session(stale.id) is True
+    assert engine.get_session(stale.id) is None
