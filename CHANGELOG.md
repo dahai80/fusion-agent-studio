@@ -22,6 +22,11 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+## 0.19.28 (2026-12-23)
+
+- fix(agents): #960 `agent.create` enforces the documented agent lifecycle (`draft | published | archived`) at intake — callers can no longer register agents with arbitrary statuses (an external project wrote `status: "active"`, which surfaced on `/v1/agents` outside the lifecycle and broke the nightly-eval registry-contract task). Transitions stay on `agent.publish` / `agent.unpublish` / `agent.archive`. / `agent.create` 现在校验状态字段的合法生命周期，拒绝任意自定义状态。
+- fix(chat): #960 `ChatEngine.delete_session` returns `True` when a store-only row (evicted cache / fresh engine) is removed — the RPC previously reported `{"deleted": false}` while the row WAS deleted, misleading cleanup callers. / 删除仅存在于持久层的会话时返回值修正为 true。
+
 ## 0.19.27 (2026-12-22)
 
 - feat(daemon): #957 UDS-aware `start.sh start` no longer reports success when the daemon process is alive but the UDS socket is missing or unresponsive — supervisor bounded recovery now actually restores consumer-facing readiness. New count-only `daemon.active_sessions` RPC joins the pre-auth allowlist (UDS-only) for operator-requested restart/drain/rollout decisions; response carries no secrets (no `ws_token`, no `api_key`). / `start.sh start` 现在在进程存活但 UDS 缺失时不再误报 already running；新增 count-only 探针 `daemon.active_sessions` 供 supervisor 在 restart/drain/rollout 前查询活跃会话数。
