@@ -284,10 +284,14 @@ class ChatEngine:
         return sorted(self._sessions.values(), key=lambda s: s.updated_at, reverse=True)
 
     def delete_session(self, session_id: str) -> bool:
+        # Issue #960: report store deletion too — a store-only row (evicted
+        # cache, fresh engine) IS deleted, and returning False there misled
+        # cleanup callers into thinking nothing was removed.
         session = self._sessions.pop(session_id, None)
+        store_deleted = False
         if self.store:
-            self.store.delete_chat_session(session_id)
-        existed = session is not None
+            store_deleted = bool(self.store.delete_chat_session(session_id))
+        existed = session is not None or store_deleted
         logger.info("ChatEngine delete_session id=%s existed=%s", session_id, existed)
         return existed
 

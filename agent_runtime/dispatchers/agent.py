@@ -189,6 +189,22 @@ class AgentDispatcher(SubDispatcher):
         if not name:
             return {"status": "error", "message": "name parameter required"}
 
+        # Issue #960: create-time intake must enforce the documented agent
+        # lifecycle (same rule as AgentDefinition.validate). Callers used to
+        # slip in arbitrary statuses like "active", which then surfaced on
+        # /v1/agents as entries outside draft/published/archived and broke
+        # registry-contract consumers (nightly-eval agent-studio-s26).
+        status = params.get("status", "draft")
+        if status not in ("draft", "published", "archived"):
+            return {
+                "status": "error",
+                "message": (
+                    f"invalid status: {status!r} "
+                    "(allowed: draft, published, archived; "
+                    "use agent.publish / agent.unpublish to transition)"
+                ),
+            }
+
         self._daemon._load_agents_index()
         agent_id = params.get("id", uuid.uuid4().hex[:12])
 
@@ -207,7 +223,7 @@ class AgentDispatcher(SubDispatcher):
             tags=params.get("tags", []),
             author=params.get("author", ""),
             description=params.get("description", ""),
-            status=params.get("status", "draft"),
+            status=status,
             version_int=params.get("version_int", 1),
             published_at=params.get("published_at"),
             knowledge_base_ids=params.get("knowledge_base_ids", []),

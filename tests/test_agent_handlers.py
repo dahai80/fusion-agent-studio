@@ -343,6 +343,9 @@ class TestAgentSkills:
 
     @pytest.mark.asyncio
     async def test_skill_execute_terminal_step_captures(self, daemon, monkeypatch):
+        # issue-903 class: pin the local backend so terminal steps never
+        # hit a Docker pull/timeout when the sandbox image is absent.
+        monkeypatch.setenv("FUSION_WORKSPACE_BACKEND", "local")
         # #152: terminal steps run via TerminalTool; capture_to saves output for interpolation.
         created = await _run(daemon, "agent.create", {"name": "SkillTerm"})
         agent_id = created["agent_id"]
@@ -449,6 +452,9 @@ class TestAgentSkills:
 
     @pytest.mark.asyncio
     async def test_skill_execute_terminal_step_interpolates_capture(self, daemon, monkeypatch):
+        # issue-903 class: pin the local backend so terminal steps never
+        # hit a Docker pull/timeout when the sandbox image is absent.
+        monkeypatch.setenv("FUSION_WORKSPACE_BACKEND", "local")
         # #156: terminal step command interpolates prior capture_to variables (terminal->terminal).
         created = await _run(daemon, "agent.create", {"name": "SkillTermInterp"})
         agent_id = created["agent_id"]
@@ -505,6 +511,9 @@ class TestAgentSkills:
 
     @pytest.mark.asyncio
     async def test_skill_execute_generate_step_capture_to(self, daemon, monkeypatch):
+        # issue-903 class: pin the local backend so terminal steps never
+        # hit a Docker pull/timeout when the sandbox image is absent.
+        monkeypatch.setenv("FUSION_WORKSPACE_BACKEND", "local")
         # #156: generate step supports capture_to; output feeds later terminal step interpolation.
         created = await _run(daemon, "agent.create", {"name": "SkillGenCapture"})
         agent_id = created["agent_id"]
