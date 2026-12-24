@@ -1294,11 +1294,34 @@ class AgentDispatcher(SubDispatcher):
         if not task:
             return {"status": "error", "message": f"Task not found: {task_id}"}
         handle = task.get("_handle")
+        evidence = None
         if handle and not handle.done():
             handle.cancel()
             task["status"] = "cancelled"
             logger.info("agent.cancel_task: task=%s cancelled", task_id)
-        return {"task_id": task_id, "status": task["status"]}
+            # Contract 03 ST-04: record the four stop-evidence items —
+            # observe the actual terminal state instead of trusting the
+            # status flip.
+            try:
+                await asyncio.wait([handle], timeout=5)
+            except (asyncio.CancelledError, Exception) as err:  # noqa: BLE001 - evidence must survive
+                logger.warning("agent.cancel_task: terminal wait failed task=%s: %s", task_id, err)
+            terminal = "cancelled" if handle.cancelled() else ("done" if handle.done() and not handle.exception() else "error")
+            try:
+                from ..stop_evidence import StopEvidenceRecorder
+
+                evidence = StopEvidenceRecorder().record(
+                    executor="agent-studio",
+                    run_id=task_id,
+                    reason="agent_cancel_task",
+                    receipt="asyncio_task_cancelled",
+                    terminal=terminal,
+                    final_cost=task.get("cost_usd"),
+                )
+            except Exception as err:  # noqa: BLE001 - fail visible, never block the cancel
+                logger.error("agent.cancel_task: stop evidence recording failed task=%s: %s", task_id, err)
+                evidence = {"error": str(err)}
+        return {"task_id": task_id, "status": task["status"], "stop_evidence": evidence}
 
     async def _handle_agent_tasks(self, params: dict) -> dict:
         agent_id = params.get("agent_id")
