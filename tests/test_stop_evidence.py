@@ -80,3 +80,71 @@ async def test_cancel_task_records_stop_evidence(home):
     assert ev["terminal"] == "cancelled"
     assert ev["final_cost"] == 0.15
     assert handle.cancelled()
+
+
+class TestHarnessRecorderDelegation:
+    """P3 cutover: harness is the stop-evidence recorder (fusion-harness#474,
+    #477); the studio keeps its enriched JSONL as a local projection."""
+
+    def test_record_also_journals_via_harness(self, home):
+        from fusion_harness import LifecycleBus  # noqa: F401  (availability guard)
+
+        rec = StopEvidenceRecorder()
+        rec.record(
+            executor="agent-studio",
+            run_id="task-9",
+            reason="agent_cancel_task",
+            receipt="asyncio_task_cancelled",
+            terminal="cancelled",
+            final_cost=1.25,
+        )
+        journal = home / "stop_evidence_runs" / "task-9.jsonl"
+        assert journal.exists()
+        events = [json.loads(l) for l in journal.read_text().splitlines() if l.strip()]
+        stop = [e for e in events if e.get("event") == "stop_evidence"]
+        assert stop, events
+        payload = stop[-1]["payload"]
+        assert payload["request"]["reason"] == "cancel_or_timeout"
+        assert payload["receipt"] == "asyncio_task_cancelled"
+        assert payload["terminal"] == "cancelled"
+        assert payload["final_cost"] == 1.25
+
+    def test_record_still_writes_enriched_projection(self, home):
+        rec = StopEvidenceRecorder()
+        rec.record(
+            executor="agent-studio",
+            run_id="task-10",
+            reason="agent_cancel_task",
+            receipt="asyncio_task_cancelled",
+            terminal="error",
+            final_cost=0.0,
+        )
+        rows = [json.loads(l) for l in (home / "stop_evidence.jsonl").read_text().splitlines() if l.strip()]
+        assert rows[-1]["run_id"] == "task-10"
+        assert rows[-1]["executor"] == "agent-studio"
+        assert rows[-1]["terminal"] == "error"
+
+    def test_unknown_reason_fails_visible(self, home):
+        rec = StopEvidenceRecorder()
+        with pytest.raises(ValueError):
+            rec.record(
+                executor="agent-studio",
+                run_id="t",
+                reason="mystery_stop",
+                receipt="r",
+                terminal="cancelled",
+                final_cost=0.0,
+            )
+
+    def test_none_final_cost_coerced_to_zero(self, home):
+        rec = StopEvidenceRecorder()
+        rec.record(
+            executor="agent-studio",
+            run_id="task-11",
+            reason="agent_cancel_task",
+            receipt="asyncio_task_cancelled",
+            terminal="cancelled",
+            final_cost=None,
+        )
+        rows = [json.loads(l) for l in (home / "stop_evidence.jsonl").read_text().splitlines() if l.strip()]
+        assert rows[-1]["final_cost"] == 0.0
