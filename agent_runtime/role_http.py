@@ -33,6 +33,15 @@ from agent_runtime.task_store import Task
 
 logger = logging.getLogger(__name__)
 
+# Public contract status spelling (issue #906/#907 consumers, e.g. the cowork
+# deck pipeline, poll for "cancelled"); the TaskStore spells it "canceled".
+_STATUS_PUBLIC_ALIASES = {"canceled": "cancelled"}
+
+
+def _public_status(status: str) -> str:
+    return _STATUS_PUBLIC_ALIASES.get(status, status)
+
+
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_JSON_BYTES = 256 * 1024
 MAX_SLIDES = 20
@@ -249,7 +258,9 @@ def _role_error(
     return HTTPException(status_code=status_code, detail=detail)
 
 
-async def _parse_body(request: Request, model_cls: type[BaseModel], trace_id: str) -> dict[str, Any]:
+async def _parse_body(
+    request: Request, model_cls: type[BaseModel], trace_id: str
+) -> dict[str, Any]:
     content_length = int(request.headers.get("content-length", 0) or 0)
     if content_length > MAX_JSON_BYTES + MAX_IMAGE_BYTES * MAX_SLIDES:
         raise _role_error(413, "request body exceeds size limit", trace_id=trace_id)
@@ -264,7 +275,10 @@ async def _parse_body(request: Request, model_cls: type[BaseModel], trace_id: st
         model = model_cls(**raw)
     except ValidationError as exc:
         details = [
-            {"param": ".".join(str(part) for part in err.get("loc", [])), "issue": err.get("msg", "")}
+            {
+                "param": ".".join(str(part) for part in err.get("loc", [])),
+                "issue": err.get("msg", ""),
+            }
             for err in exc.errors()
         ]
         logger.warning("role run validation failed: %s", details)
@@ -420,9 +434,7 @@ def register_role_http(
         )
         payload["job_id"] = task.task_id
         _spawn_execution(store, task.task_id, role, payload)
-        logger.info(
-            "role run submitted role=%s run_id=%s trace=%s", role, task.task_id, trace_id
-        )
+        logger.info("role run submitted role=%s run_id=%s trace=%s", role, task.task_id, trace_id)
         return {
             "run_id": task.task_id,
             "role": role,
@@ -433,7 +445,9 @@ def register_role_http(
     def _load_task(store: Any, run_id: str, trace_id: str) -> Task:
         task = store.get(run_id)
         if task is None:
-            raise _role_error(404, f"role run not found: {run_id}", param="run_id", trace_id=trace_id)
+            raise _role_error(
+                404, f"role run not found: {run_id}", param="run_id", trace_id=trace_id
+            )
         return task
 
     @app.post("/v1/roles/researcher/runs", status_code=202, dependencies=[Depends(require_auth)])
@@ -467,7 +481,7 @@ def register_role_http(
         return {
             "run_id": task.task_id,
             "role": stored.get("role", ""),
-            "status": task.status,
+            "status": _public_status(task.status),
             "trace_id": stored.get("trace_id", ""),
             "created_at": task.created_at,
             "updated_at": task.updated_at,
@@ -488,7 +502,7 @@ def register_role_http(
         body: dict[str, Any] = {
             "run_id": task.task_id,
             "role": stored.get("role", ""),
-            "status": task.status,
+            "status": _public_status(task.status),
             "trace_id": stored.get("trace_id", ""),
         }
         if task.status == "failed":
@@ -502,3 +516,36 @@ def register_role_http(
         else:
             body["result"] = None
         return body
+
+    @app.post("/v1/roles/runs/{run_id}/cancel", dependencies=[Depends(require_auth)])
+    async def role_run_cancel(run_id: str, request: Request):
+        # Issue #907: cascading cancellation — callers (cowork deck pipeline
+        # wall-clock timeouts) need a real cancel; the TaskStore rejects late
+        # status writes after cancellation, so the worker thread cannot
+        # resurrect a cancelled run as completed.
+        trace_id = request.headers.get("x-trace-id", "")
+        daemon = daemon_getter()
+        if daemon is None:
+            raise _role_error(503, "daemon not attached", trace_id=trace_id)
+        store = daemon._get_task_store()
+        task = _load_task(store, run_id, trace_id)
+        try:
+            stored = json.loads(task.input) if task.input else {}
+        except (ValueError, TypeError):
+            stored = {}
+        cancelled = store.cancel(run_id)
+        status = _public_status(store.get(run_id).status if store.get(run_id) else task.status)
+        logger.info(
+            "role run cancel run_id=%s cancelled=%s status=%s trace=%s",
+            run_id,
+            cancelled,
+            status,
+            trace_id,
+        )
+        return {
+            "run_id": task.task_id,
+            "role": stored.get("role", ""),
+            "status": status,
+            "cancelled": cancelled,
+            "trace_id": stored.get("trace_id", ""),
+        }
