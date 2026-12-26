@@ -85,11 +85,21 @@ STRICT CONTRACT & BUDGET RULES:
      * two_column_split: <= 5 items/pane OR code_block <= 14 lines. variant="contrast" with tone="negative" vs "positive" for Anti-Pattern vs Best Practice.
      * architecture_flow: <= 4 layers, total nodes <= 12, node label <= 13 (max 16). Edge "from"/"to" MUST match declared nodes[].id.
      * chart_callout: <= 4 series, <= 8 categories; series[].values length == categories length; 2-3 right-side insights.
-3. Zero-Hallucination Citation Grounding:
+3. Per-Layout Body Schema (compiler-validated; ONLY these fields per kind, field names exact):
+   - cover: {"kind":"cover","badges":["<=8 zh units"]} (0-3 badges)
+   - section_divider: {"kind":"section_divider","section_index":"01","framing_question":"<=24 zh units question sentence"}
+   - kpi_grid: {"kind":"kpi_grid","cards":[{"value":"metric","label":"<=8 zh units","delta":"delta or omit","sentiment":"positive|negative|neutral","detail":"<=30 zh units"}]} (3-4 cards)
+   - comparison_matrix: {"kind":"comparison_matrix","columns":[{"key":"k","header":"<=10 zh units","highlight":false}],"rows":[{"<column key>":"cell <=30 zh units"}],"footnote":"optional"} (2-5 cols, 1-6 rows; row keys MUST match columns[].key)
+   - timeline: {"kind":"timeline","milestones":[{"period":"date","headline":"<=18 zh units","summary":"<=34 zh units","tag":"optional"}]} (3-5 milestones)
+   - two_column_split: {"kind":"two_column_split","variant":"contrast|text_plus_code|balanced","left":{"heading":"<=10 zh units","tone":"positive|negative|neutral","items":[{"label":"<=8 zh units","detail":"<=30 zh units"}]},"right":{same shape}} (<=5 items/pane; code panes use "code_block":{"language":"...","code":"..."} <=14 lines instead of items)
+   - card_grid: {"kind":"card_grid","grid":"2x2|1x3|2x3","cards":[{"tag":"optional","heading":"<=10 zh units","points":["<=35 zh units"]}]} (points/card <=3, cards <= grid capacity)
+   - architecture_flow: {"kind":"architecture_flow","direction":"LR|TB","layers":[{"layer_id":"L1","label":"<=10 zh units","nodes":[{"id":"n1","label":"<=13 zh units","sublabel":"optional","tone":"primary|neutral|warn"}]}],"edges":[{"from":"n1","to":"n2","label":"optional","style":"solid|dashed"}]} (<=4 layers, total nodes <=12; edge from/to MUST match nodes[].id)
+   - chart_callout: {"kind":"chart_callout","chart":{"chart_type":"bar|line|scatter","categories":["..."],"series":[{"name":"<=10 zh units","values":[1.0]}],"unit":"optional"},"insights":[{"heading":"<=10 zh units","detail":"<=28 zh units"}]} (<=4 series, <=8 categories; series[].values length == categories length; 1-3 insights)
+4. Zero-Hallucination Citation Grounding:
    - Only use facts/numbers/ref_ids present in dossier excerpts. Copy Citation objects verbatim into slide.citations.
    - Every [R*] in slide text MUST exist in slide's citations array.
    - comparison_matrix, kpi_grid, chart_callout slides MUST have non-empty citations.
-4. High Signal-to-Noise: replace filler with concrete mechanisms, paper names, parameter scales, quantified deltas. Put caveats in speaker_notes.
+5. High Signal-to-Noise: replace filler with concrete mechanisms, paper names, parameter scales, quantified deltas. Put caveats in speaker_notes.
 
 Output ONLY valid JSON: {"slides": [SlideNode, ...]}. No markdown fences or commentary."""
 
