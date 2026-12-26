@@ -134,6 +134,20 @@ class GatewayStructuredClient:
                     "The configured role model does not accept image input; point visual-qa at a vision-capable model",
                 )
             raise RoleValidationError("MODEL_TRANSPORT_ERROR", text)
+        # Issue #965: finish_reason=length means the response was cut off
+        # mid-JSON; resampling with the same max_tokens reproduces the
+        # truncation (byte-identical output observed), so fail with a
+        # distinct code instead of a confusing "not valid JSON".
+        if getattr(response, "finish_reason", "") == "length":
+            logger.error(
+                "Role structured generation truncated (finish_reason=length, max_tokens=%d)",
+                role_max_tokens,
+            )
+            raise RoleValidationError(
+                "MODEL_OUTPUT_TRUNCATED",
+                "Role output exceeded the token budget and was truncated mid-JSON; "
+                "raise FUSION_AGENT_STUDIO_ROLE_MAX_TOKENS or shorten the prompt",
+            )
         content = getattr(response, "content", "")
         try:
             result = _parse_object_json(content)
@@ -148,6 +162,13 @@ class GatewayStructuredClient:
                 message = usage.get("error", "Model generation failed") if isinstance(usage, dict) else "Model generation failed"
                 logger.error("Role structured resample failed: %s", message)
                 raise RoleValidationError("MODEL_TRANSPORT_ERROR", str(message)) from exc
+            if getattr(response, "finish_reason", "") == "length":
+                logger.error("Role structured resample truncated (finish_reason=length)")
+                raise RoleValidationError(
+                    "MODEL_OUTPUT_TRUNCATED",
+                    "Role output exceeded the token budget and was truncated mid-JSON; "
+                    "raise FUSION_AGENT_STUDIO_ROLE_MAX_TOKENS or shorten the prompt",
+                ) from exc
             result = _parse_object_json(getattr(response, "content", ""))
         tokens = _usage_total(getattr(response, "usage", {}))
         logger.info("Role structured generation completed tokens=%d", tokens)

@@ -51,7 +51,10 @@ releases are admitted for shared-venv co-installability with cowork.
 Audit 2026-12-21 widened the upper bound to <0.71: 0.65.0 ships #359
 (should_compact manual-tier-first) and 0.70.3 ships #380
 (_supplement_queues as Dict[str, List[Queue]]), contracts the suite
-now tests directly; 0.72.2 stays excluded pending review.
+now tests directly. Issue #964 widened the upper bound to <0.77 so the
+0.76.0 release line (cas_gate, consumed by agent_runtime/stop_evidence.py)
+resolves from PyPI; 0.72.2 stays excluded pending review via an explicit
+!= exclusion.
 """
 
 from __future__ import annotations
@@ -92,6 +95,9 @@ def test_pin_admits_installed_kernel_surface():
     assert Version("0.61.0") in spec
     assert Version("0.65.0") in spec
     assert Version("0.70.3") in spec
+    # 0.76.0 admitted by the #964 widening to <0.77 (cas_gate)
+    assert Version("0.76.0") in spec
+    # 0.72.2 stays excluded pending review (audit 2026-12-21)
     assert Version("0.72.2") not in spec
 
 
