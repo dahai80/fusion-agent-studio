@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -106,10 +107,17 @@ class GatewayStructuredClient:
         # content or hangs on complex schemas. Skip response_format entirely
         # and inject the schema into the prompt instead.
         schema_messages = _with_schema_reminder(messages, json_schema)
+        # issue (integration acceptance 2026-12-26): researcher/deck role outputs
+        # reliably exceed 4096 tokens and get truncated mid-JSON ("Unterminated
+        # string"). Allow per-deployment override; default stays 4096.
+        try:
+            role_max_tokens = int(os.environ.get("FUSION_AGENT_STUDIO_ROLE_MAX_TOKENS", "4096"))
+        except ValueError:
+            role_max_tokens = 4096
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": temperature,
-            "max_tokens": 4096,
+            "max_tokens": role_max_tokens,
         }
         if seed is not None:
             kwargs["seed"] = seed
@@ -194,8 +202,19 @@ def _parse_object_json(content: Any) -> dict[str, Any]:
     try:
         value = json.loads(text)
     except (json.JSONDecodeError, TypeError) as exc:
-        logger.warning("Role model returned malformed JSON: %s content=%r", exc, text[:400])
-        raise RoleValidationError("MODEL_OUTPUT_INVALID", "Model output is not valid JSON") from exc
+        # Some models (observed with glm-5.3-flash, integration acceptance
+        # 2026-12-26) emit near-JSON with stray escapes/unescaped quotes deep
+        # in long citation labels; strict parsing fails, the resample returns
+        # byte-identical output, and the whole role run dies. Try a repair
+        # pass before giving up.
+        try:
+            import json_repair
+
+            value = json_repair.loads(text)
+        except Exception:
+            logger.warning("Role model returned malformed JSON: %s content=%r", exc, text[:400])
+            raise RoleValidationError("MODEL_OUTPUT_INVALID", "Model output is not valid JSON") from exc
+        logger.warning("Role model JSON repaired via json_repair (%s)", exc)
     if not isinstance(value, dict):
         raise RoleValidationError("MODEL_OUTPUT_INVALID", "Model output must be a JSON object")
     return value
