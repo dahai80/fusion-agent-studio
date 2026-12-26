@@ -266,9 +266,9 @@ def test_visual_qa_missing_image_rejected(env):
 def test_visual_qa_oversized_image_rejected(env):
     _store, _flag, _secret = env
     c = _client()
-    big = base64.b64encode(
-        b"\x89PNG\r\n\x1a\n" + b"0" * (role_http.MAX_IMAGE_BYTES + 1024)
-    ).decode("ascii")
+    big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * (role_http.MAX_IMAGE_BYTES + 1024)).decode(
+        "ascii"
+    )
     resp = c.post(
         "/v1/roles/visual-qa/runs",
         json={"slides": [{"slide_id": "s1", "image_b64": big}]},
@@ -303,9 +303,7 @@ def test_model_validation_error_fails_run_with_details(env):
 
     role_http._ROLE_RUNNERS["researcher"] = failing_runner
     c = _client()
-    resp = c.post(
-        "/v1/roles/researcher/runs", json={"prompt": "will fail"}, headers=_headers()
-    )
+    resp = c.post("/v1/roles/researcher/runs", json={"prompt": "will fail"}, headers=_headers())
     assert resp.status_code == 202
     run_id = resp.json()["run_id"]
     result = _wait_terminal(c, run_id)
@@ -324,9 +322,7 @@ def test_status_endpoint_reports_lifecycle_and_trace(env):
         {"dossier": {}, "total_tokens": 1}, flag
     )
     c = _client()
-    resp = c.post(
-        "/v1/roles/researcher/runs", json={"prompt": "status check"}, headers=_headers()
-    )
+    resp = c.post("/v1/roles/researcher/runs", json={"prompt": "status check"}, headers=_headers())
     run_id = resp.json()["run_id"]
     status = c.get(f"/v1/roles/runs/{run_id}", headers=_headers("trace-xyz"))
     assert status.status_code == 200
@@ -396,3 +392,58 @@ def test_visual_qa_run_without_override_keeps_default_model(env, monkeypatch):
     result = _wait_terminal(c, resp.json()["run_id"])
     assert result["status"] == "completed"
     assert captured["model"] == "test-model"
+
+
+def test_cancel_pending_run_marks_cancelled(env):
+    store, flag, _secret = env
+    role_http._ROLE_RUNNERS["researcher"] = _make_flag_runner(
+        {"dossier": {}, "total_tokens": 1}, flag
+    )
+    c = _client()
+    resp = c.post(
+        "/v1/roles/researcher/runs",
+        json={"prompt": "cancel me", "gap_queries": []},
+        headers=_headers(),
+    )
+    run_id = resp.json()["run_id"]
+    cancel = c.post(f"/v1/roles/runs/{run_id}/cancel", headers=_headers())
+    assert cancel.status_code == 200, cancel.text
+    body = cancel.json()
+    assert body["cancelled"] is True
+    assert body["status"] == "cancelled"
+    status = c.get(f"/v1/roles/runs/{run_id}", headers=_headers())
+    assert status.json()["status"] == "cancelled"
+    # late worker completion must not resurrect the cancelled run
+    flag["go"] = True
+    time.sleep(0.3)
+    result = c.get(f"/v1/roles/runs/{run_id}/result", headers=_headers())
+    assert result.json()["status"] == "cancelled"
+    assert result.json()["result"] is None
+
+
+def test_cancel_terminal_run_is_idempotent_false(env):
+    store, flag, _secret = env
+    role_http._ROLE_RUNNERS["researcher"] = _make_flag_runner(
+        {"dossier": {"done": True}, "total_tokens": 3}, flag
+    )
+    c = _client()
+    resp = c.post(
+        "/v1/roles/researcher/runs",
+        json={"prompt": "finish first", "gap_queries": []},
+        headers=_headers(),
+    )
+    run_id = resp.json()["run_id"]
+    flag["go"] = True
+    _wait_terminal(c, run_id)
+    cancel = c.post(f"/v1/roles/runs/{run_id}/cancel", headers=_headers())
+    assert cancel.status_code == 200, cancel.text
+    body = cancel.json()
+    assert body["cancelled"] is False
+    assert body["status"] == "completed"
+
+
+def test_cancel_unknown_run_404(env):
+    env
+    c = _client()
+    resp = c.post("/v1/roles/runs/nope/cancel", headers=_headers())
+    assert resp.status_code == 404
