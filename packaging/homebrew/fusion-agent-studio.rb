@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.28 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.29 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/a7/99/6a947576549f47cb0b9b4603ba5c07c27f406e680b4c8f5e28ed688b63c0/fusion_agent_studio-0.19.28.tar.gz"
-  sha256 "bd8921475810de052cd425770717d02bd86e6dd58545433200c6c2774bbaaa31"
+  url "https://files.pythonhosted.org/packages/e2/e0/6bb7aedfdded564028222fa731fedaafd112dcc44e69a7f10384769472bd/fusion_agent_studio-0.19.29.tar.gz"
+  sha256 "114be8c21eac78419fa6f9bfb370299ee74374d60958e0f4199198e8d1097d91"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -57,24 +57,24 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/39/36/29dcafbb49f78f9aa9b421c2f3594de4490cff8e69edeb464cdf4ce4b2ae/fastapi-0.168.4-py3-none-any.whl"
-    sha256 "93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66"
+    url "https://files.pythonhosted.org/packages/53/a8/a3e5c64bf73a47ed5dcaebffa8f870e141cb764cc77315a99f88cf3e2962/fastapi-0.168.5-py3-none-any.whl"
+    sha256 "2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
     sha256 "0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d"
   end
   resource "fusion-contracts" do
-    url "https://files.pythonhosted.org/packages/bc/f8/307a76f6a627a157a1f915aee9ded3c8ca2ae56e33662d07ec76fc0fb852/fusion_contracts-0.1.0-py3-none-any.whl"
-    sha256 "55e144455d254a0cc3dd40a41a06507855452359a29b06953dc81686a71cf45f"
+    url "https://files.pythonhosted.org/packages/ea/c8/9b6a529bf7488f582784d36ed06dd281772ae408786fd7ca58da05c2234e/fusion_contracts-0.1.1-py3-none-any.whl"
+    sha256 "80245bfc33dc96c3264a821ed2082fb179672cf640b117a60f68ee67d7441c06"
   end
   resource "fusion-core" do
-    url "https://files.pythonhosted.org/packages/1c/17/4815548d633f49f50e04a7074de12604d34304b2e0b2a4440c62339cb7f7/fusion_core-0.18.2-py3-none-any.whl"
-    sha256 "a446c1efafd8f1ce3024799f5e1456b84a23e616fa86e2f7c99227a64708cca0"
+    url "https://files.pythonhosted.org/packages/98/a0/11a5868a1f0e7934c591294b4cc9c34f3218c5dc19e755616aa0de9c794e/fusion_core-0.18.4-py3-none-any.whl"
+    sha256 "2e162eeace7336ee584d2c561b5a1b692a007e990e3986ad55c0d4905a552be7"
   end
   resource "fusion-harness" do
-    url "https://files.pythonhosted.org/packages/c0/b3/65ce294f4297d2dd6221c3fc21d12b7a1406947135e8c68b7a4c27494fc9/fusion_harness-0.70.3-py3-none-any.whl"
-    sha256 "06ab80bdef403738bfb4960a2e64979366ce8e68cb954dda8fa19a9acf6454d5"
+    url "https://files.pythonhosted.org/packages/47/63/fdcd6988d7ad6204bf65a68af4de39b3713908c4e60f14d6df89d54fde93/fusion_harness-0.76.0-py3-none-any.whl"
+    sha256 "b873e03988f7f8d808d67c0da2f5ecfc4221fca29bb8a62dce20638f5c9bdee9"
   end
   resource "h11" do
     url "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl"
@@ -91,6 +91,10 @@ class FusionAgentStudio < Formula
   resource "idna" do
     url "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
     sha256 "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+  end
+  resource "json_repair" do
+    url "https://files.pythonhosted.org/packages/34/5d/830e339fde8424954c79a5aaa9963b4f07096bfc5869c028967a05befd54/json_repair-0.64.11-py3-none-any.whl"
+    sha256 "54072db1ce8b6fbeba2035dec2b359870a5f14992ad372f43af44f21c4c40b56"
   end
   resource "multidict" do
     url "https://files.pythonhosted.org/packages/ec/38/b3f8b95b76e9d02532d6fffce4ff475ab2e0968b9d25fbcb1041424f5fac/multidict-7.3.0-py3-none-any.whl"

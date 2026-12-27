@@ -22,6 +22,13 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+## 0.19.29 (2026-12-27)
+
+- fix(roles): #965 `finish_reason=length` now raises `MODEL_OUTPUT_TRUNCATED` (first call and resample path) instead of surfacing a misleading `MODEL_OUTPUT_INVALID` / "not valid JSON" after a futile byte-identical resample; `FUSION_AGENT_STUDIO_ROLE_MAX_TOKENS` (shipped in 0.19.28 via #966) documented as the deployment knob. / 角色输出被截断时返回专用的截断错误码，不再误报 JSON 无效。
+- fix(ci): #964 `fusion-harness` ceiling raised `<0.71` to `<0.77,!=0.72.2` so pip resolves 0.76.0 with `fusion_harness.cas_gate` — stop evidence no longer degrades to local-only in fresh installs; the audit-decision exclusion of 0.72.2 is carried over. / 放宽 harness 版本上限，cas_gate 模块在全新安装中可用。
+- fix(deps): `json-repair` (introduced by #966) declared in pyproject so deployments without it no longer silently skip the JSON repair pass. / 声明 json-repair 依赖，避免部署环境静默跳过修复通道。
+- feat(editor): #966 editor role gains a per-layout body schema rule (9 layouts, compiler-validated field names) and tolerant JSON parsing via json_repair before `MODEL_OUTPUT_INVALID`. / editor 角色按版式约束 body 字段，JSON 宽松修复后再判无效。
+
 ## 0.19.28 (2026-12-23)
 
 - fix(agents): #960 `agent.create` enforces the documented agent lifecycle (`draft | published | archived`) at intake — callers can no longer register agents with arbitrary statuses (an external project wrote `status: "active"`, which surfaced on `/v1/agents` outside the lifecycle and broke the nightly-eval registry-contract task). Transitions stay on `agent.publish` / `agent.unpublish` / `agent.archive`. / `agent.create` 现在校验状态字段的合法生命周期，拒绝任意自定义状态。
