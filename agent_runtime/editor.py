@@ -430,8 +430,35 @@ class EditorAgent:
                 json_schema=self._section_schema,
                 temperature=0.25,
             )
-            slides = SLIDE_LIST_ADAPTER.validate_python(raw.get("slides", []))
+            slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
+            slides = SLIDE_LIST_ADAPTER.validate_python(slides)
             return slides, tokens
+
+    @staticmethod
+    def _repair_slide_layouts(
+        raw_slides: list[Any], chapter: dict[str, Any]
+    ) -> list[Any]:
+        # Small models drop the required `layout` field on some slides; restore
+        # it from the locked chapter plan (by slide_id) instead of failing the
+        # whole role run with MODEL_OUTPUT_INVALID.
+        planned = {
+            entry.get("slide_id"): entry.get("layout")
+            for entry in chapter.get("slides", [])
+            if isinstance(entry, dict)
+        }
+        repaired = 0
+        for entry in raw_slides:
+            if isinstance(entry, dict) and not entry.get("layout"):
+                fallback = planned.get(entry.get("slide_id")) or "card_grid"
+                entry["layout"] = fallback
+                repaired += 1
+        if repaired:
+            logger.warning(
+                "editor repaired missing layout on %d slide(s) in chapter %s",
+                repaired,
+                chapter.get("chapter_id", "?"),
+            )
+        return raw_slides
 
     @staticmethod
     def _build_skeleton_user_prompt(

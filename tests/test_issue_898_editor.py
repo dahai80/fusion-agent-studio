@@ -84,6 +84,19 @@ def _plan_slide(sid, layout):
     }
 
 
+def test_repair_slide_layouts_restores_from_plan():
+    chapter = _ch("c1", [_plan_slide("s01_a", "card_grid"), _plan_slide("s01_b", "timeline")])
+    raw = [
+        {"slide_id": "s01_a", "kicker": "k", "title": "t"},
+        {"slide_id": "s01_b", "layout": "", "kicker": "k", "title": "t"},
+        {"slide_id": "s01_zz", "kicker": "k", "title": "t"},
+    ]
+    repaired = EditorAgent._repair_slide_layouts(raw, chapter)
+    assert repaired[0]["layout"] == "card_grid"
+    assert repaired[1]["layout"] == "timeline"
+    assert repaired[2]["layout"] == "card_grid"
+
+
 def test_enforce_skeleton_alternation_no_consecutive_layout():
     skel = {
         "chapters": [
