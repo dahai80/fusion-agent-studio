@@ -256,6 +256,9 @@ class ArxivSearchTool:
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(20.0),
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+            # Loopback-hostile ambient proxies (macOS sysconf proxy) swallow
+            # these requests; never route retrieval through trust_env.
+            trust_env=False,
         )
         logger.info("ArxivSearchTool initialized")
 

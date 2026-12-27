@@ -29,7 +29,7 @@ from fusion_contracts import (
 from fusion_contracts import (
     SlideNode as SlideNode,
 )
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +431,33 @@ class EditorAgent:
                 temperature=0.25,
             )
             slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
-            slides = SLIDE_LIST_ADAPTER.validate_python(slides)
+            try:
+                slides = SLIDE_LIST_ADAPTER.validate_python(slides)
+            except ValidationError as first_error:
+                # issue #935: role-internal multi-turn repair — feed the exact
+                # validation errors back for one bounded regeneration instead
+                # of failing the whole deck run with MODEL_OUTPUT_INVALID.
+                repair_prompt = (
+                    f"{user_prompt}\n\n"
+                    "### PREVIOUS ATTEMPT REJECTED\n"
+                    f"Validation errors:\n{first_error}\n\n"
+                    "Regenerate the complete corrected `{\"slides\": [...]}` JSON. "
+                    "Fix every listed error (required fields, layout enum, slide_id pattern, body schema)."
+                )
+                logger.warning(
+                    "editor chapter validation repair: chapter=%s errors=%d",
+                    chapter.get("chapter_id", "?"),
+                    first_error.error_count(),
+                )
+                raw, repair_tokens = await self._llm.generate_json(
+                    system_prompt=self._section_sys,
+                    user_prompt=repair_prompt,
+                    json_schema=self._section_schema,
+                    temperature=0.1,
+                )
+                tokens += repair_tokens
+                slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
+                slides = SLIDE_LIST_ADAPTER.validate_python(slides)
             return slides, tokens
 
     @staticmethod

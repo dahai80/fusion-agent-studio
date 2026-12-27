@@ -127,6 +127,24 @@ def test_build_research_search_env_selects_mcp(monkeypatch):
     assert search._attachments == ["a" * 8000, "ok"]
 
 
+def test_build_research_search_passes_mcp_bearer_token(monkeypatch):
+    # issue #935: cowork MCP auth (config mcp.auth_token) — the transport must
+    # carry the Bearer token from FUSION_RETRIEVAL_MCP_TOKEN.
+    from agent_runtime.role_http import _build_research_search
+
+    monkeypatch.setenv("FUSION_RETRIEVAL_MCP_URL", "http://127.0.0.1:11438/mcp")
+    monkeypatch.setenv("FUSION_RETRIEVAL_MCP_TOKEN", "tok-935")
+    search = _build_research_search({})
+    assert search._transport._headers == {"Authorization": "Bearer tok-935"}
+
+
+def test_arxiv_search_tool_bypasses_ambient_proxy():
+    from agent_runtime.role_adapters import ArxivSearchTool
+
+    tool = ArxivSearchTool()
+    assert tool._client.trust_env is False
+
+
 def test_offline_degradation_annotates_dossier():
     from agent_runtime.role_adapters import McpRetrievalSearch
     from agent_runtime.role_http import _annotate_offline_degradation

@@ -125,10 +125,13 @@ def _build_research_search(payload: dict[str, Any]) -> Any:
         return ArxivSearchTool()
     from tools.mcp_tool import HTTPMCPTransport
 
+    # issue #935: cowork MCP may require a Bearer token (config mcp.auth_token).
+    token = os.environ.get("FUSION_RETRIEVAL_MCP_TOKEN", "").strip()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     tenant_id = (payload.get("tenant_id") or "").strip() or None
     attachments = [str(a)[:8000] for a in (payload.get("attachments") or []) if a]
     return McpRetrievalSearch(
-        HTTPMCPTransport(mcp_url),
+        HTTPMCPTransport(mcp_url, headers=headers),
         mode="private" if tenant_id else "public",
         tenant_id=tenant_id,
         attachments=attachments,
