@@ -314,6 +314,54 @@ def test_patch_ops_adapter_validates_all_four():
     assert ops[3].op == "reorder_slides"
 
 
+@pytest.mark.asyncio
+async def test_author_chapter_repairs_from_validation_error_feedback():
+    # issue #935: role-internal multi-turn — a chapter whose first attempt
+    # fails SlideNode validation is regenerated once with the exact errors
+    # fed back, instead of crashing the whole deck run.
+    skeleton = {
+        "meta": {"title": "T", "subtitle": "S", "language": "zh-CN"},
+        "theme": {"theme_id": "exec_light", "aspect_ratio": "16:9"},
+        "chapters": [_ch("c1", [_plan_slide("s01_a", "card_grid")])],
+    }
+    bad_resp = {"slides": [{"layout": "card_grid", "kicker": "k", "title": "t", "body": {"kind": "card_grid"}}]}
+    good_resp = {
+        "slides": [
+            {
+                "slide_id": "s01_a",
+                "layout": "card_grid",
+                "kicker": "k",
+                "title": "t",
+                "body": {"kind": "card_grid"},
+                "citations": [],
+            }
+        ]
+    }
+    agent = _agent([skeleton, bad_resp, good_resp])
+    deck, tokens = await agent.plan_ast_chunked("j935", "topic", {"layout_budgets": {}}, {"sections": [], "citations": []})
+    assert len(deck["slides"]) == 1
+    assert tokens == 300
+    repair_call = agent._llm.calls[-1]
+    assert "PREVIOUS ATTEMPT REJECTED" in repair_call["user"]
+    assert repair_call["temp"] == 0.1
+
+
+@pytest.mark.asyncio
+async def test_author_chapter_repair_exhaustion_still_fails():
+    skeleton = {
+        "meta": {"title": "T", "subtitle": "S", "language": "zh-CN"},
+        "theme": {"theme_id": "exec_light", "aspect_ratio": "16:9"},
+        "chapters": [_ch("c1", [_plan_slide("s01_a", "card_grid")])],
+    }
+    bad_resp = {"slides": [{"layout": "card_grid", "kicker": "k", "title": "t", "body": {"kind": "card_grid"}}]}
+    agent = _agent([skeleton, bad_resp, bad_resp])
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        await agent.plan_ast_chunked("j935b", "topic", {"layout_budgets": {}}, {"sections": [], "citations": []})
+    assert len(agent._llm.calls) == 3
+
+
 def test_skeleton_user_prompt_includes_compact_dossier():
     dossier = {
         "sections": [{"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x" * 500}],
