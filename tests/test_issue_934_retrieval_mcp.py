@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
 
-from agent_runtime.role_adapters import McpRetrievalSearch
+from agent_runtime.role_adapters import McpRetrievalSearch, RoleValidationError
 
 
 class _FakeTransport:
@@ -46,6 +46,63 @@ def _hits_payload():
         ],
         "count": 2,
     }
+
+
+@pytest.mark.asyncio
+async def test_jsonrpc_envelope_is_unwrapped_and_error_surfaced():
+    # The real transports return the full JSON-RPC envelope
+    # {"jsonrpc", "id", "result": {"content": [...]}}; a server-side error
+    # comes back as {"error": {...}}. The search adapter must unwrap the
+    # former and surface the latter (cn production E2E: every call 422ed as
+    # "response is invalid" because the envelope was never unwrapped).
+    payload = _hits_payload()
+    envelope_transport = _FakeTransport(payload)
+    orig_call_tool = envelope_transport.call_tool
+
+    async def wrapped(name, arguments):
+        resp = await orig_call_tool(name, arguments)
+        return {"jsonrpc": "2.0", "id": 1, "result": resp}
+
+    envelope_transport.call_tool = wrapped
+    search = McpRetrievalSearch(envelope_transport)
+    hits = await search.search_web("q", max_results=2)
+    assert len(hits) == 2
+    assert hits[0].title == "Paper A"
+
+    err_transport = _FakeTransport(payload)
+
+    async def errored(name, arguments):
+        return {"jsonrpc": "2.0", "id": 1, "error": {"code": -32002, "message": "Server not initialized"}}
+
+    err_transport.call_tool = errored
+    search_err = McpRetrievalSearch(err_transport)
+    with pytest.raises(RoleValidationError) as exc_info:
+        await search_err.search_web("q")
+    assert "Server not initialized" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_http_transport_performs_initialize_handshake_before_tools_call():
+    # Cowork's HTTP channel gates tools/* behind a completed initialize
+    # handshake and answers bare tools/call with -32002. The transport must
+    # run initialize + initialized once before the first RPC.
+    from tools.mcp_tool import HTTPMCPTransport
+
+    seen_methods: list[str] = []
+
+    class _RecordingPost:
+        async def __call__(self, payload):
+            seen_methods.append(payload["method"])
+            return {}
+
+    transport = HTTPMCPTransport("http://127.0.0.1:9/mcp")
+    transport._post = _RecordingPost()
+    await transport._rpc("tools/call", {"name": "fusion_retrieval_search", "arguments": {"query": "q"}})
+    assert seen_methods[0] == "initialize"
+    assert seen_methods[1] == "initialized"
+    assert seen_methods[-1] == "tools/call"
+    await transport._rpc("tools/list")
+    assert seen_methods.count("initialize") == 1
 
 
 @pytest.mark.asyncio

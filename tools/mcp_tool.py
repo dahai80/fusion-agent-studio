@@ -49,13 +49,31 @@ class HTTPMCPTransport(MCPTransport):
     def __init__(self, server_url: str, headers: dict[str, str] | None = None):
         self._server_url = server_url.rstrip("/")
         self._headers = headers or {}
+        self._handshake_done = False
 
-    async def _rpc(self, method: str, params: dict | None = None) -> dict:
+    async def _ensure_handshake(self) -> None:
+        # MCP servers gate tools/* on a completed initialize handshake; the
+        # cowork HTTP channel answers bare tools/call with -32002
+        # "Server not initialized". Run the handshake once per transport.
+        if self._handshake_done:
+            return
+        self._handshake_done = True
+        try:
+            await self._post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "fusion-agent-studio", "version": "1.0"},
+            }})
+            # Cowork's HTTP channel registers the notification as "initialized"
+            # (not the spec-spelled "notifications/initialized").
+            await self._post({"jsonrpc": "2.0", "method": "initialized"})
+            logger.info("HTTP MCP handshake complete: %s", self._server_url)
+        except Exception as exc:
+            logger.warning("HTTP MCP handshake failed: %s", exc)
+
+    async def _post(self, payload: dict) -> dict:
         import aiohttp
 
-        payload = {"jsonrpc": "2.0", "id": 1, "method": method}
-        if params is not None:
-            payload["params"] = params
         async with aiohttp.ClientSession(headers=self._headers) as session:
             async with session.post(
                 self._server_url,
@@ -64,6 +82,13 @@ class HTTPMCPTransport(MCPTransport):
             ) as resp:
                 resp.raise_for_status()
                 return await resp.json()
+
+    async def _rpc(self, method: str, params: dict | None = None) -> dict:
+        await self._ensure_handshake()
+        payload = {"jsonrpc": "2.0", "id": 1, "method": method}
+        if params is not None:
+            payload["params"] = params
+        return await self._post(payload)
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         return await self._rpc("tools/call", {"name": name, "arguments": arguments})
