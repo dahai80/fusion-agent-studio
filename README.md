@@ -18,6 +18,9 @@ source_of_truth:
 
 # Fusion-MLX Agent Studio
 
+
+Part of the **Fusion** ecosystem: local-first AI infrastructure for Apple Silicon. Fusion-MLX Agent Studio — Local Agent Development Platform for Apple Silicon Explore the full stack on the [dahai80 GitHub profile](https://github.com/dahai80).
+<!-- readme-search-keywords -->
 **Local Agent Development Platform for Apple Silicon**
 
 Run, build, and orchestrate AI agents entirely on your Mac — no cloud, no API fees, no data leaving your device.
