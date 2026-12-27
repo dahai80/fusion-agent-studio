@@ -51,6 +51,16 @@ class TestDefaultBaseUrlSingleSource:
         client = FusionMLXClient()
         assert client.base_url == default_base_url().rstrip("/")
 
+    def test_client_bypasses_ambient_proxies(self, monkeypatch):
+        # 2026-12-27 editor-role hang: the gateway is loopback, but a default
+        # trust_env client picked up the macOS system proxy and swallowed
+        # chat/completions POSTs. The shared transport must never inherit it.
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+        client = FusionMLXClient()
+        assert client.client.trust_env is False
+        assert client._client._transport._pool is not None
+
     def test_gateway_default_url_single_source(self, monkeypatch):
         monkeypatch.setenv("FUSION_GATEWAY_URL", "http://gw.example:11432/v1")
         import importlib
