@@ -18,17 +18,21 @@ dependencies = [
     # list_questions / single-winner resolve) — the human_input node queue
     # mechanics now run on the kernel gate.
     # Floor stays 0.35.0 (#682/#831/#926 pin-compat contract: the 0.35 line
-    # must remain admitted). Ceiling <0.71 keeps resolution on 0.70.3: harness
-    # #380 made _supplement_queues a Dict[str, List[Queue]] and #359 made
-    # should_compact check the manual tier first — the suite now tests both
-    # contracts, and the old <0.42/#<0.61 ceilings resolved to pre-#380
-    # builds that fail them.
-    "fusion-harness>=0.35.0,<0.71",
+    # must remain admitted). Ceiling raised to <0.77 (issue #964): cas_gate
+    # landed in harness 0.76.0 and stop_evidence.py degrades to local-only
+    # evidence when it is missing; 0.76.0 is the current release line and the
+    # #380/#359 suite contracts still pass against the 0.76.0 wheel.
+    # 0.72.2 stays explicitly excluded pending review (audit 2026-12-21
+    # decision carried over from the <0.71 ceiling).
+    # Order note: the <0.77 ceiling must stay the last clause — the #926
+    # pin-compat test parses it with pin.split("<")[1].
+    "fusion-harness>=0.35.0,!=0.72.2,<0.77",
     # #509: single-point key resolution (config Phase 2.2, fusion-core#31).
     # On PyPI since 0.12.1 (2026-11-17) — plain pip resolution works.
     "fusion-core>=0.8.0",
     "fusion-contracts>=0.1.0,<0.2",
     "httpx>=0.27.0",
+    "json-repair>=0.30.0",
     "pydantic>=2.0.0",
     "aiofiles>=23.0.0",
     "fastapi>=0.110.0",
