@@ -153,8 +153,10 @@ class GatewayStructuredClient:
             result = _parse_object_json(content)
         except RoleValidationError as exc:
             logger.warning(
-                "Role structured output invalid (%s); resampling once without grammar",
+                "Role structured output invalid (%s) chars=%d tail=%r; resampling once without grammar",
                 exc.code,
+                len(content or ""),
+                (content or "")[-120:],
             )
             response = await self._gateway.chat(schema_messages, **kwargs)
             if getattr(response, "finish_reason", "") == "error":
