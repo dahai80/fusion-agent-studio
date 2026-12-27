@@ -238,10 +238,14 @@ class FusionMLXClient:
     @property
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
+            # trust_env=False: the gateway/mlx endpoint is loopback; never route
+            # LLM calls through ambient system proxies (macOS sysconf proxy
+            # silently swallows 127.0.0.1 POSTs, 2026-12-27 editor-role hang).
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,
                 timeout=self.timeout,
                 headers={"Authorization": f"Bearer {self.api_key}"},
+                trust_env=False,
             )
         return self._client
 
