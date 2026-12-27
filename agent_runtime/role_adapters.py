@@ -357,6 +357,12 @@ class McpRetrievalSearch:
         except Exception as exc:
             logger.warning("MCP retrieval search transport failed: %s", exc)
             raise RoleValidationError("SEARCH_TRANSPORT_ERROR", "retrieval MCP request failed") from exc
+        err = response.get("error") if isinstance(response, dict) else None
+        if err:
+            logger.warning("MCP retrieval search server error: %s", err.get("message", "unknown"))
+            raise RoleValidationError(
+                "SEARCH_TRANSPORT_ERROR", f"retrieval MCP error: {err.get('message', 'unknown')}"
+            )
         body = self._extract_result_text(response)
         try:
             payload = json.loads(body)
@@ -395,7 +401,13 @@ class McpRetrievalSearch:
 
     @staticmethod
     def _extract_result_text(response: Any) -> str:
-        content = response.get("content") if isinstance(response, dict) else None
+        # Both studio transports return the full JSON-RPC envelope
+        # {"jsonrpc", "id", "result": {"content": [...]}}; unwrap it before
+        # looking for the tool's text content.
+        envelope = response.get("result") if isinstance(response, dict) else None
+        if not isinstance(envelope, dict):
+            envelope = response if isinstance(response, dict) else {}
+        content = envelope.get("content")
         if isinstance(content, list):
             parts = [
                 item.get("text", "")
@@ -403,8 +415,8 @@ class McpRetrievalSearch:
                 if isinstance(item, dict) and item.get("type") == "text"
             ]
             return "\n".join(p for p in parts if p)
-        if isinstance(response, dict) and isinstance(response.get("text"), str):
-            return response["text"]
+        if isinstance(envelope.get("text"), str):
+            return envelope["text"]
         return ""
 
 

@@ -394,7 +394,19 @@ class EditorAgent:
             temperature=0.1,
         )
 
-        ops = PATCH_OPS_ADAPTER.validate_python(raw.get("operations", [])).root
+        patch_cit_sources = list(verified_citations or []) + [
+            c for sl in slides for c in sl.get("citations", []) or [] if isinstance(c, dict)
+        ]
+        raw_ops = raw.get("operations", [])
+        self._normalize_citation_labels(
+            [
+                op["slide"]
+                for op in raw_ops
+                if isinstance(op, dict) and isinstance(op.get("slide"), dict)
+            ],
+            patch_cit_sources,
+        )
+        ops = PATCH_OPS_ADAPTER.validate_python(raw_ops).root
         safe_ops = self._filter_blast_radius(ops, dirty_set)
         dropped = len(ops) - len(safe_ops)
         if dropped:
@@ -431,6 +443,7 @@ class EditorAgent:
                 temperature=0.25,
             )
             slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
+            self._normalize_citation_labels(slides, sliced_dossier.get("citations", []))
             try:
                 slides = SLIDE_LIST_ADAPTER.validate_python(slides)
             except ValidationError as first_error:
@@ -457,8 +470,36 @@ class EditorAgent:
                 )
                 tokens += repair_tokens
                 slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
+                self._normalize_citation_labels(
+                    slides, sliced_dossier.get("citations", [])
+                )
                 slides = SLIDE_LIST_ADAPTER.validate_python(slides)
             return slides, tokens
+
+    @staticmethod
+    def _normalize_citation_labels(
+        slides: list[Any], citation_sources: list[dict[str, Any]]
+    ) -> int:
+        # Small models emit `{"ref_id": ...}` without the `label` field the
+        # office-api DeckAST Citation contract requires, which 422s the compile
+        # endpoint. Backfill label/url deterministically from the dossier
+        # citations instead of failing the run.
+        lookup = {c["ref_id"]: c for c in citation_sources if c.get("ref_id")}
+        fixed = 0
+        for sl in slides:
+            for cit in sl.get("citations", []) or []:
+                if not isinstance(cit, dict) or not cit.get("ref_id") or cit.get("label"):
+                    continue
+                src = lookup.get(cit["ref_id"])
+                cit["label"] = (src or {}).get("label") or cit["ref_id"]
+                if src and src.get("url") and not cit.get("url"):
+                    cit["url"] = src["url"]
+                fixed += 1
+        if fixed:
+            logging.getLogger(__name__).info(
+                "editor citation label backfill: fixed=%d", fixed
+            )
+        return fixed
 
     @staticmethod
     def _repair_slide_layouts(
