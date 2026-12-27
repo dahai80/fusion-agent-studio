@@ -362,6 +362,59 @@ async def test_author_chapter_repair_exhaustion_still_fails():
     assert len(agent._llm.calls) == 3
 
 
+@pytest.mark.asyncio
+async def test_author_chapter_backfills_citation_labels_from_dossier():
+    # DeckAST Citation (office-api compile) requires `label`; the loose
+    # SlideNode.citations contract let the model emit bare ref_ids which 422ed
+    # the compile endpoint. Editor must backfill deterministically.
+    skeleton = {
+        "meta": {"title": "T", "subtitle": "S", "language": "zh-CN"},
+        "theme": {"theme_id": "exec_light", "aspect_ratio": "16:9"},
+        "chapters": [_ch("c1", [_plan_slide("s01_a", "card_grid")])],
+    }
+    dossier = {
+        "sections": [{"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x"}],
+        "citations": [
+            {"ref_id": "R1", "label": "vLLM adoption survey", "url": "https://arxiv.org/abs/2401.1"},
+            {"ref_id": "R2", "label": "Bing corpus"},
+        ],
+    }
+    resp = {
+        "slides": [
+            {
+                "slide_id": "s01_a",
+                "layout": "card_grid",
+                "kicker": "k",
+                "title": "t",
+                "body": {"kind": "card_grid"},
+                "citations": [
+                    {"ref_id": "R1"},
+                    {"ref_id": "R2"},
+                    {"ref_id": "R9"},
+                ],
+            }
+        ]
+    }
+    agent = _agent([skeleton, resp])
+    deck, _tokens = await agent.plan_ast_chunked("j935c", "topic", {"layout_budgets": {}}, dossier)
+    cites = deck["slides"][0]["citations"]
+    assert cites[0]["label"] == "vLLM adoption survey"
+    assert cites[0]["url"] == "https://arxiv.org/abs/2401.1"
+    # R2 not in the chapter slice (not a required_ref_id) — falls back to ref_id
+    assert cites[1]["label"] == "R2"
+    assert "url" not in cites[1]
+    assert cites[2]["label"] == "R9"
+
+
+def test_normalize_citation_labels_skips_preserved_fields():
+    from agent_runtime.editor import EditorAgent
+
+    slides = [{"citations": [{"ref_id": "R1", "label": "keep", "url": "u1"}]}]
+    fixed = EditorAgent._normalize_citation_labels(slides, [{"ref_id": "R1", "label": "other"}])
+    assert fixed == 0
+    assert slides[0]["citations"][0] == {"ref_id": "R1", "label": "keep", "url": "u1"}
+
+
 def test_skeleton_user_prompt_includes_compact_dossier():
     dossier = {
         "sections": [{"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x" * 500}],
