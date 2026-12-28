@@ -75,9 +75,7 @@ class AgentRuntimeRoleExecutor:
                 "candidate_revision": candidate_revision,
             }
         )
-        initial_input = json.dumps(
-            {"order_id": order_id, "upstream": upstream}, ensure_ascii=False
-        )
+        initial_input = json.dumps({"order_id": order_id, "upstream": upstream}, ensure_ascii=False)
         content = ""
         terminal = False
         async for event in self.runtime.execute_graph(graph, initial_input, context=ctx):
@@ -91,7 +89,8 @@ class AgentRuntimeRoleExecutor:
                 terminal = event.metadata.get("stop_reason") == "end_turn"
         if not terminal:
             raise HandoffValidationError(
-                role, [{"loc": ["runtime"], "msg": "role graph lacked successful terminal completion"}]
+                role,
+                [{"loc": ["runtime"], "msg": "role graph lacked successful terminal completion"}],
             )
         if not content:
             for message in reversed(ctx.messages):
@@ -168,6 +167,7 @@ class RoleOrchestrator:
         role_graphs: dict[str, Any] | None = None,
         schema_version: str = HANDOFF_SCHEMA_VERSION,
         contract_version: str = HANDOFF_CONTRACT_VERSION,
+        reward_recorder: Any | None = None,
     ) -> None:
         self._chain = chain or HandoffChain()
         self._trajectory = trajectory
@@ -175,6 +175,8 @@ class RoleOrchestrator:
         self._store = store
         self._schema_version = schema_version
         self._contract_version = contract_version
+        self._reward_recorder = reward_recorder
+        self._reward_recorded: set[str] = set()
         self._order_id = ""
         self._sealed_by_role: dict[str, RoleAttempt] = {}
         self._attempts: dict[str, RoleAttempt] = {}
@@ -184,6 +186,74 @@ class RoleOrchestrator:
             AgentRuntimeRoleExecutor(runtime, role_graphs or {}) if runtime is not None else None
         )
         logger.info("RoleOrchestrator init schema=%s contract=%s", schema_version, contract_version)
+
+    def _record_reward(self, record: dict[str, Any]) -> None:
+        # Per-role reward data for the night loop (Stronger-MAS borrow):
+        # one record per role attempt with role/turn tags and role-local
+        # outcome fields. Optional injected callable; absent recorder is a
+        # no-op and changes no behavior.
+        if self._reward_recorder is None:
+            return
+        try:
+            self._reward_recorder(record)
+        except Exception:
+            logger.exception("reward recorder failed; continuing role execution")
+
+    def _reward_context(
+        self,
+        *,
+        role: str,
+        order_id: str,
+        execution_id: str,
+        attempt_id: str,
+        attempt_index: int,
+        candidate_revision: int,
+    ) -> dict[str, Any]:
+        return {
+            "role": role,
+            "turn": ROLE_ORDER.index(role) if role in ROLE_ORDER else -1,
+            "order_id": order_id,
+            "execution_id": execution_id,
+            "attempt_id": attempt_id,
+            "attempt_index": attempt_index,
+            "candidate_revision": candidate_revision,
+        }
+
+    def _record_seal_reward(self, attempt: RoleAttempt, execution_id: str) -> None:
+        if self._reward_recorder is None or attempt.attempt_id in self._reward_recorded:
+            return
+        self._reward_recorded.add(attempt.attempt_id)
+        ctx = self._reward_context(
+            role=attempt.role,
+            order_id=attempt.order_id,
+            execution_id=execution_id,
+            attempt_id=attempt.attempt_id,
+            attempt_index=attempt.attempt_index,
+            candidate_revision=attempt.candidate_revision,
+        )
+        role = attempt.role
+        if role != "product":
+            upstream_role = ROLE_CHAIN.get(role)
+            ctx["upstream_role"] = upstream_role
+            ctx["upstream_admit_ok"] = True
+        sealed = attempt.sealed
+        if role == "architect":
+            ctx["component_count"] = len(sealed.get("components", []))
+        elif role == "dev":
+            ctx["files_changed"] = len(sealed.get("files_changed", []))
+        elif role == "qa":
+            ctx["pass_rate"] = sealed.get("pass_rate")
+            ctx["gate_execution_ids"] = list(attempt.gate_execution_ids)
+        elif role == "deploy":
+            ctx["gate_evidence_complete"] = bool(attempt.gate_execution_ids)
+        self._record_reward(
+            {
+                "component": "role_chain/%s" % role,
+                "verdict": "seal",
+                "eval_context": ctx,
+                "provenance": "fusion-agent-studio/role_orchestrator",
+            }
+        )
 
     def _emit(self, kind: str, payload: dict[str, Any]) -> None:
         event = {"type": kind, **payload}
@@ -272,6 +342,31 @@ class RoleOrchestrator:
             )
         except Exception as exc:
             errors = exc.errors if isinstance(exc, HandoffValidationError) else []
+            is_admit_failure = (
+                any((e.get("loc") or [""])[0] == "upstream" for e in errors) if errors else False
+            )
+            if self._reward_recorder is not None and attempt_id not in self._reward_recorded:
+                self._reward_recorded.add(attempt_id)
+                ctx = self._reward_context(
+                    role=role,
+                    order_id=order_id,
+                    execution_id=execution_id,
+                    attempt_id=attempt_id,
+                    attempt_index=attempt_index,
+                    candidate_revision=candidate_revision if candidate_revision is not None else 0,
+                )
+                if is_admit_failure:
+                    ctx["upstream_role"] = ROLE_CHAIN.get(role)
+                    ctx["upstream_admit_ok"] = False
+                ctx["reject_reason"] = str(exc)[:500]
+                self._record_reward(
+                    {
+                        "component": "role_chain/%s" % role,
+                        "verdict": "admit_reject" if is_admit_failure else "reject",
+                        "eval_context": ctx,
+                        "provenance": "fusion-agent-studio/role_orchestrator",
+                    }
+                )
             self._emit(
                 "handoff_rejected",
                 {
@@ -351,14 +446,18 @@ class RoleOrchestrator:
         initial_key = (role, order_id, operation_key)
         initial_retry = attempt_index == 1 and initial_key in self._keyed_attempts
         if candidate_revision is None:
-            candidate_revision = max(
-                [0, *(a.candidate_revision for a in self._attempts.values())]
-            ) + 1
+            candidate_revision = (
+                max([0, *(a.candidate_revision for a in self._attempts.values())]) + 1
+            )
         if attempt_index < 1:
             raise HandoffValidationError(
                 role, [{"loc": ["attempt_index"], "msg": "attempt_index must be positive"}]
             )
-        if active_attempt is not None and not initial_retry and attempt_index <= active_attempt.attempt_index:
+        if (
+            active_attempt is not None
+            and not initial_retry
+            and attempt_index <= active_attempt.attempt_index
+        ):
             raise HandoffValidationError(
                 role, [{"loc": ["attempt_index"], "msg": "stale role attempt index"}]
             )
@@ -366,7 +465,11 @@ class RoleOrchestrator:
             raise HandoffValidationError(
                 role, [{"loc": ["candidate_revision"], "msg": "duplicate candidate revision"}]
             )
-        if active_attempt is not None and not initial_retry and candidate_revision <= active_attempt.candidate_revision:
+        if (
+            active_attempt is not None
+            and not initial_retry
+            and candidate_revision <= active_attempt.candidate_revision
+        ):
             raise HandoffValidationError(
                 role, [{"loc": ["candidate_revision"], "msg": "stale role candidate revision"}]
             )
@@ -424,7 +527,30 @@ class RoleOrchestrator:
 
         # Validate actual executor output against the defensive upstream copy.
         if role != "product" and upstream_payload is not None:
-            self._chain.admit(role, payload, upstream_payload)
+            try:
+                self._chain.admit(role, payload, upstream_payload)
+            except HandoffValidationError:
+                if self._reward_recorder is not None and attempt_id not in self._reward_recorded:
+                    self._reward_recorded.add(attempt_id)
+                    ctx = self._reward_context(
+                        role=role,
+                        order_id=order_id,
+                        execution_id=execution_id,
+                        attempt_id=attempt_id,
+                        attempt_index=attempt_index,
+                        candidate_revision=candidate_revision,
+                    )
+                    ctx["upstream_role"] = ROLE_CHAIN.get(role)
+                    ctx["upstream_admit_ok"] = False
+                    self._record_reward(
+                        {
+                            "component": "role_chain/%s" % role,
+                            "verdict": "admit_reject",
+                            "eval_context": ctx,
+                            "provenance": "fusion-agent-studio/role_orchestrator",
+                        }
+                    )
+                raise
             self._emit(
                 "handoff_admitted",
                 {
@@ -554,6 +680,7 @@ class RoleOrchestrator:
                 "envelope": envelope,
             },
         )
+        self._record_seal_reward(attempt, execution_id)
         logger.info(
             "role sealed order=%s role=%s attempt=%d rev=%d hash=%s",
             order_id,

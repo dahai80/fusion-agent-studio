@@ -324,7 +324,11 @@ jobs:
   mutation:
     needs: changes
     runs-on: macos-15
-    timeout-minutes: 25
+    # 40m: the #973 role_orchestrator pilot exceeded the 25m cap on shared
+    # runners; a timed-out job blocks merge because branch protection still
+    # lists `mutation` as a required context even though this job is
+    # informational (continue-on-error) by design (#500).
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
