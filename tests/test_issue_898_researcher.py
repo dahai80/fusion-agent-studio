@@ -306,3 +306,89 @@ def test_gap_prompt_includes_next_ref_index():
     assert "ref_id starts at R6" in text
     assert "missing benchmarks" in text
     assert "papers" in text
+
+
+class _MultiResponseLlm:
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls = []
+
+    async def generate_json(self, *, system_prompt, user_prompt, json_schema, temperature=0.15):
+        self.calls.append(
+            {
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+                "temperature": temperature,
+            }
+        )
+        return dict(self._responses.pop(0)), 42
+
+
+@pytest.mark.asyncio
+async def test_zero_citation_repair_regenerates_with_pool_context():
+    first = {
+        "topic": "t",
+        "sections": [
+            {
+                "section_id": "sec_papers",
+                "facet": "papers",
+                "title": "papers",
+                "content": "Ungrounded claim without any ref markers.",
+                "cited_ref_ids": [],
+                "quant_highlights": [],
+            }
+        ],
+        "citations": [],
+    }
+    second = {
+        "topic": "t",
+        "sections": [
+            {
+                "section_id": "sec_papers",
+                "facet": "papers",
+                "title": "papers",
+                "content": "Grounded claim [R1] with 2.3x speedup [R2].",
+                "cited_ref_ids": ["R1", "R2"],
+                "quant_highlights": [],
+            }
+        ],
+        "citations": [{"ref_id": "R1", "label": "x", "url": "https://arxiv.org/abs/1"}],
+    }
+    llm = _MultiResponseLlm([first, second])
+    hits = [_hit(i) for i in range(1, 6)]
+    agent = ResearcherAgent(search_tool=_FakeSearch(hits), llm=llm)
+
+    out, tokens = await agent.run_researcher("job9", "topic")
+
+    assert len(llm.calls) == 2
+    assert tokens == 84
+    repair_prompt = llm.calls[1]["user_prompt"]
+    assert "PREVIOUS ATTEMPT REJECTED" in repair_prompt
+    assert "VERIFIED SOURCE POOL" in repair_prompt
+    assert "arxiv.org/abs/2401.00001" in repair_prompt
+    assert len(out["citations"]) >= 1
+    assert "[R1]" in out["sections"][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_zero_citation_no_repair_when_pool_empty():
+    empty_sections = {
+        "topic": "t",
+        "sections": [
+            {
+                "section_id": "sec_papers",
+                "facet": "papers",
+                "title": "papers",
+                "content": "x",
+                "cited_ref_ids": [],
+                "quant_highlights": [],
+            }
+        ],
+        "citations": [],
+    }
+    llm = _MultiResponseLlm([empty_sections])
+    agent = ResearcherAgent(search_tool=_FakeSearch([]), llm=llm)
+    out, tokens = await agent.run_researcher("job10", "topic")
+    assert out.get("degraded") is True
+    assert tokens == 0
+    assert len(llm.calls) == 0
