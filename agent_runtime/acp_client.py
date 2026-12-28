@@ -221,11 +221,15 @@ async def run_acp_prompt(
         ev.get("text", "") for ev in events if ev.get("type") == "agent_message_chunk"
     )
     usage = None
-    if resp.usage is not None:
+    # agent-client-protocol >=1.0 removed PromptResponse.usage (token counts now
+    # arrive via usage_update session events, handled above); 0.12.x still has
+    # the field. Access defensively so both versions work.
+    resp_usage = getattr(resp, "usage", None)
+    if resp_usage is not None:
         usage = {
-            "total_tokens": resp.usage.total_tokens,
-            "input_tokens": resp.usage.input_tokens,
-            "output_tokens": resp.usage.output_tokens,
+            "total_tokens": resp_usage.total_tokens,
+            "input_tokens": resp_usage.input_tokens,
+            "output_tokens": resp_usage.output_tokens,
         }
     logger.info(
         "acp run done: stop_reason=%s message_len=%d events=%d",
