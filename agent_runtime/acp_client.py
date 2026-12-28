@@ -231,6 +231,19 @@ async def run_acp_prompt(
             "input_tokens": resp_usage.input_tokens,
             "output_tokens": resp_usage.output_tokens,
         }
+    else:
+        # 1.x fallback: usage_update events only carry the cumulative context
+        # token count, so report total_tokens from the last known update.
+        used = next(
+            (
+                ev["used"]
+                for ev in reversed(events)
+                if ev.get("type") == "usage_update" and ev.get("used") is not None
+            ),
+            None,
+        )
+        if used is not None:
+            usage = {"total_tokens": used}
     logger.info(
         "acp run done: stop_reason=%s message_len=%d events=%d",
         resp.stop_reason,

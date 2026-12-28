@@ -103,7 +103,10 @@ class TestRunAcpPrompt:
         assert result.stop_reason == "end_turn"
         assert result.message == "Hello from fake ACP"
         assert result.session_id == "sess-1"
-        assert result.usage == {"total_tokens": 42, "input_tokens": 10, "output_tokens": 32}
+        # acp 0.12.x exposes the full breakdown on PromptResponse; >=1.0 only
+        # the cumulative total via usage_update events.
+        assert result.usage is not None
+        assert result.usage.get("total_tokens") == 42
         kinds = [ev["type"] for ev in result.events]
         assert "agent_message_chunk" in kinds
         assert "tool_call" in kinds
