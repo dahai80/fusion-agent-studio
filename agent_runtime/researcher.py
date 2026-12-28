@@ -258,31 +258,54 @@ class ResearcherAgent:
         # the model ONE bounded regeneration with the exact failure stated
         # (same pattern as the editor validation repair loop) before the
         # orchestrator falls back to DEGRADED_PARTIAL_RESEARCH.
+        citation_count = len(clean_dossier.get("citations") or [])
+        pool_size = len(combined_pool)
+        # The harness research gate floor is A_RES_MIN_CITATIONS (5): a full-mode
+        # dossier with any citation count below that floor fails GATE_RESEARCH
+        # the same as a zero-citation one (prod run: 4/5 citations -> retry loop
+        # -> flag). Gap-mode dossiers are incremental (the orchestrator merges
+        # them into the cumulative dossier before the gate sees them), so the
+        # floor check applies to full mode only; gap mode repairs zero citations.
+        floor = 1 if is_gap_mode else self._min_citations
         if (
-            not clean_dossier.get("citations")
+            citation_count < floor
             and combined_pool
             and clean_dossier.get("sections")
         ):
             pool_dump = json.dumps(
                 [s.model_dump() for s in combined_pool.values()], ensure_ascii=False
             )
+            required = min(pool_size, max(2, floor))
+            if citation_count == 0:
+                failure_note = (
+                    "Your dossier contained 0 valid citations: no section content "
+                    "carried any [R1], [R2], ... inline reference markers from the "
+                    "VERIFIED SOURCE POOL, so every claim was stripped as ungrounded."
+                )
+            else:
+                failure_note = (
+                    f"Your dossier carried only {citation_count} valid citations; "
+                    f"the research gate floor is {floor} verifiable "
+                    "citations, so GATE_RESEARCH rejected it."
+                )
             repair_prompt = (
                 f"{user_prompt}\n\n"
                 "### PREVIOUS ATTEMPT REJECTED\n"
-                "Your dossier contained 0 valid citations: no section content "
-                "carried any [R1], [R2], ... inline reference markers from the "
-                "VERIFIED SOURCE POOL, so every claim was stripped as "
-                "ungrounded.\n\n"
+                f"{failure_note}\n\n"
                 "### VERIFIED SOURCE POOL (cite these ref_ids verbatim)\n"
                 f"{pool_dump}\n\n"
-                "Regenerate the complete ResearchDossier JSON. Every section "
-                "MUST cite at least 2 pool entries via [R*] markers in content "
-                "AND list them in cited_ref_ids; the top-level citations array "
-                "MUST contain every cited ref_id with label/url copied verbatim."
+                "Regenerate the complete ResearchDossier JSON. The dossier MUST "
+                f"cite at least {required} DISTINCT pool entries: mark them with "
+                "[R*] markers in section content AND list them in cited_ref_ids; "
+                "the top-level citations array MUST contain every cited ref_id "
+                "with label/url copied verbatim. Spread citations across ALL "
+                "sections; do not concentrate them in one section."
             )
             logger.warning(
-                "research job=%s zero valid citations; repair regenerating with pool context",
+                "research job=%s citations=%d below floor=%d; repair regenerating with pool context",
                 job_id,
+                citation_count,
+                self._min_citations,
             )
             raw_dossier, repair_tokens = await self._llm.generate_json(
                 system_prompt=self._full_sys if not is_gap_mode else self._gap_sys,
