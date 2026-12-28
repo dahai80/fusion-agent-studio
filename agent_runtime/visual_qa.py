@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from pathlib import Path
@@ -196,14 +197,35 @@ class VisualQAAgent:
                 "Copy slide_id verbatim into your JSON response."
             )
 
-            raw_json, tokens = await self._client.generate_structured(
-                system_prompt=self._system_prompt,
-                user_text=user_text,
-                image_b64=img_b64,
-                json_schema=self._json_schema,
-                temperature=0.0,
-                seed=42,
-            )
+            # Per-slide 429 backoff: the gateway enforces per-minute rate
+            # limits per key (prod run 20: slide 8 of the patch round hit 429,
+            # the exception discarded all 11 assessed slides and bypassed the
+            # whole visual gate). Retry just this slide instead.
+            raw_json = None
+            tokens = 0
+            for attempt in range(4):
+                try:
+                    raw_json, tokens = await self._client.generate_structured(
+                        system_prompt=self._system_prompt,
+                        user_text=user_text,
+                        image_b64=img_b64,
+                        json_schema=self._json_schema,
+                        temperature=0.0,
+                        seed=42,
+                    )
+                    break
+                except Exception as exc:
+                    if "429" not in str(exc) or attempt == 3:
+                        raise
+                    backoff = 30.0 * (attempt + 1)
+                    logger.warning(
+                        "visual_qa job=%s slide=%s rate limited (attempt %d); retry in %.0fs",
+                        job_id,
+                        sid,
+                        attempt + 1,
+                        backoff,
+                    )
+                    await asyncio.sleep(backoff)
             total_tokens += tokens
 
             validated = _enforce_score_defect_consistency(raw_json, expected_slide_id=sid)

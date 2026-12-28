@@ -261,3 +261,63 @@ def test_enforce_promotes_nonempty_mangled_defects():
     mangled = _raw(critical_defects_defects=["text_truncated"])
     out = _enforce_score_defect_consistency(mangled, expected_slide_id="s01_x")
     assert out.critical_defects == ["text_truncated"]
+
+
+class _FlakyVlm:
+    def __init__(self, errors_then_response):
+        self._plan = list(errors_then_response)
+        self.calls = 0
+
+    async def generate_structured(self, *, system_prompt, user_text, image_b64, json_schema, temperature=0.0, seed=42):
+        self.calls += 1
+        nxt = self._plan.pop(0)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return dict(nxt), 50
+
+
+@pytest.mark.asyncio
+async def test_run_visual_qa_retries_on_429(tmp_path, monkeypatch):
+    async def _no_sleep(_):
+        return None
+
+    monkeypatch.setattr("agent_runtime.visual_qa.asyncio.sleep", _no_sleep)
+    img = tmp_path / "slide.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    renders = [{"slide_id": "s01_x", "image_uri": img.as_uri(), "page_index": 1}]
+    vlm = _FlakyVlm(
+        [
+            Exception("429 Too Many Requests"),
+            Exception("429 Too Many Requests"),
+            _raw(slide_id="s01_x"),
+        ]
+    )
+    agent = VisualQAAgent(vlm_client=vlm)
+    out, tokens = await agent.run_visual_qa(
+        job_id="j2",
+        renders=renders,
+        slide_layouts={"s01_x": "card_grid"},
+        theme_id="exec_light",
+        total_pages=1,
+    )
+    assert len(out["slides"]) == 1
+    assert tokens == 50
+    assert vlm.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_run_visual_qa_raises_non_429_immediately(tmp_path):
+    img = tmp_path / "slide.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    renders = [{"slide_id": "s01_x", "image_uri": img.as_uri(), "page_index": 1}]
+    vlm = _FlakyVlm([Exception("500 Internal Server Error")])
+    agent = VisualQAAgent(vlm_client=vlm)
+    with pytest.raises(Exception, match="500"):
+        await agent.run_visual_qa(
+            job_id="j3",
+            renders=renders,
+            slide_layouts={"s01_x": "card_grid"},
+            theme_id="exec_light",
+            total_pages=1,
+        )
+    assert vlm.calls == 1
