@@ -215,6 +215,13 @@ class ResearcherAgent:
         queries = gap_queries if is_gap_mode else self._build_initial_queries(prompt)
         raw_hits = await self._gather_search_hits(queries)
         new_pool = self._lock_source_pool(raw_hits, existing_registry, start_index=next_idx)
+        logger.info(
+            "research job=%s pool locked: raw_hits=%d new=%d total=%d",
+            job_id,
+            len(raw_hits),
+            len(new_pool),
+            len(existing_registry) + len(new_pool),
+        )
 
         combined_pool = {**existing_registry, **{s.ref_id: s for s in new_pool}}
 
@@ -348,8 +355,8 @@ class ResearcherAgent:
     async def _gather_search_hits(self, queries: list[str]) -> list[RawSearchHit]:
         tasks = []
         for q in queries:
-            tasks.append(self._search.search_academic(q, max_results=4))
-            tasks.append(self._search.search_web(q, max_results=3))
+            tasks.append(self._search.search_academic(q, max_results=8))
+            tasks.append(self._search.search_web(q, max_results=6))
         batches = await asyncio.gather(*tasks, return_exceptions=True)
 
         hits: list[RawSearchHit] = []
