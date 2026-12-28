@@ -398,12 +398,14 @@ class EditorAgent:
             c for sl in slides for c in sl.get("citations", []) or [] if isinstance(c, dict)
         ]
         raw_ops = raw.get("operations", [])
+        patched_slides = [
+            op["slide"]
+            for op in raw_ops
+            if isinstance(op, dict) and isinstance(op.get("slide"), dict)
+        ]
+        self._normalize_slide_titles(patched_slides)
         self._normalize_citation_labels(
-            [
-                op["slide"]
-                for op in raw_ops
-                if isinstance(op, dict) and isinstance(op.get("slide"), dict)
-            ],
+            patched_slides,
             patch_cit_sources,
         )
         ops = PATCH_OPS_ADAPTER.validate_python(raw_ops).root
@@ -443,6 +445,7 @@ class EditorAgent:
                 temperature=0.25,
             )
             slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
+            self._normalize_slide_titles(slides, chapter)
             self._normalize_citation_labels(slides, sliced_dossier.get("citations", []))
             try:
                 slides = SLIDE_LIST_ADAPTER.validate_python(slides)
@@ -470,6 +473,7 @@ class EditorAgent:
                 )
                 tokens += repair_tokens
                 slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
+                self._normalize_slide_titles(slides, chapter)
                 self._normalize_citation_labels(
                     slides, sliced_dossier.get("citations", [])
                 )
@@ -526,6 +530,54 @@ class EditorAgent:
                 chapter.get("chapter_id", "?"),
             )
         return raw_slides
+
+    @staticmethod
+    def _normalize_slide_titles(
+        slides: list[Any], chapter: dict[str, Any] | None = None
+    ) -> int:
+        # office-api DeckAST requires a non-empty slide title (min_length=1);
+        # small models occasionally emit "" and a single empty title 422s the
+        # whole compile. Backfill deterministically: takeaway -> first usable
+        # body string -> chapter title -> generic fallback.
+        fixed = 0
+        for idx, sl in enumerate(slides):
+            if not isinstance(sl, dict) or str(sl.get("title") or "").strip():
+                continue
+            fallback = (
+                str(sl.get("takeaway") or "").strip()
+                or EditorAgent._first_body_text(sl.get("body"))
+                or (str(chapter.get("chapter_title") or "").strip() if chapter else "")
+                or f"Slide {idx + 1}"
+            )
+            sl["title"] = fallback[:40]
+            fixed += 1
+        if fixed:
+            logger.warning("editor backfilled %d empty slide title(s)", fixed)
+        return fixed
+
+    @staticmethod
+    def _first_body_text(body: Any) -> str:
+        if not isinstance(body, dict):
+            return ""
+        for key in ("framing_question", "headline", "label", "header", "heading"):
+            value = body.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        for collection in ("cards", "milestones", "insights", "columns"):
+            for entry in body.get(collection) or []:
+                if not isinstance(entry, dict):
+                    continue
+                for key in ("heading", "label", "header", "headline", "period"):
+                    value = entry.get(key)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+        for pane in ("left", "right"):
+            pane_obj = body.get(pane)
+            if isinstance(pane_obj, dict):
+                heading = pane_obj.get("heading")
+                if isinstance(heading, str) and heading.strip():
+                    return heading.strip()
+        return ""
 
     @staticmethod
     def _build_skeleton_user_prompt(
