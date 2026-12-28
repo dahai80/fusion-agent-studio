@@ -1751,6 +1751,30 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         except Exception as e:
             logger.warning("subagent tools init failed: %s", e)
 
+    @staticmethod
+    def _reward_log_recorder(path: str):
+        # as-reward-night-loop-wiring-1228: append per-role reward records
+        # (agent-studio #973 format) to a JSONL file for the night loop
+        # (fusion-eval role_rewards adapter). Best-effort: a logging failure
+        # must never break role execution.
+        def _record(record: dict) -> None:
+            try:
+                with open(path, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except OSError:
+                logger.warning("reward log write failed; dropping reward record")
+
+        return _record
+
+    @classmethod
+    def _env_reward_recorder(cls):
+        # as-reward-night-loop-wiring-1228: FUSION_AS_REWARD_LOG opts in.
+        path = os.environ.get("FUSION_AS_REWARD_LOG", "").strip()
+        if not path:
+            return None
+        logger.info("role reward logging enabled: %s", path)
+        return cls._reward_log_recorder(path)
+
     def create_role_orchestrator(self, role_graphs: dict, trajectory=None, gate_provider=None):
         # #905: production role execution goes through this AgentRuntime and
         # its existing funnels, permissions, checkpoints and trajectory writer.
@@ -1763,6 +1787,7 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             role_graphs=role_graphs,
             trajectory=trajectory or get_trajectory_writer(),
             gate_provider=gate_provider,
+            reward_recorder=self._env_reward_recorder(),
         )
         orchestrator._store = self.store
         self.role_orchestrator = orchestrator
@@ -1785,6 +1810,7 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             role_graphs=role_graphs,
             trajectory=trajectory or get_trajectory_writer(),
             gate_provider=gate_provider,
+            reward_recorder=self._env_reward_recorder(),
         )
         orchestrator._store = self.store
         self.role_orchestrator = orchestrator
