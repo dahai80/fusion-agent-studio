@@ -392,3 +392,53 @@ async def test_zero_citation_no_repair_when_pool_empty():
     assert out.get("degraded") is True
     assert tokens == 0
     assert len(llm.calls) == 0
+
+
+def _cited_response(n, start=1):
+    refs = [f"R{i}" for i in range(start, start + n)]
+    return {
+        "topic": "t",
+        "sections": [
+            {
+                "section_id": f"sec_papers_{i}",
+                "facet": "papers",
+                "title": f"papers {i}",
+                "content": "Grounded claim [%s] with 2.3x speedup." % rid,
+                "cited_ref_ids": [rid],
+                "quant_highlights": [],
+            }
+            for i, rid in enumerate(refs, 1)
+        ],
+        "citations": [
+            {"ref_id": rid, "label": f"L{rid}", "url": f"https://arxiv.org/abs/2401.{int(rid[1:]):05d}"}
+            for rid in refs
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_under_floor_citations_trigger_repair():
+    llm = _MultiResponseLlm([_cited_response(4), _cited_response(5)])
+    hits = [_hit(i) for i in range(1, 8)]
+    agent = ResearcherAgent(search_tool=_FakeSearch(hits), llm=llm)
+
+    out, tokens = await agent.run_researcher("job11", "topic")
+
+    assert len(llm.calls) == 2
+    assert tokens == 84
+    repair_prompt = llm.calls[1]["user_prompt"]
+    assert "only 4 valid citations" in repair_prompt
+    assert "at least 5 DISTINCT pool entries" in repair_prompt
+    assert len(out["citations"]) == 5
+
+
+@pytest.mark.asyncio
+async def test_repair_cap_required_to_pool_size():
+    llm = _MultiResponseLlm([_cited_response(4), _cited_response(2, start=1)])
+    hits = [_hit(1), _hit(2)]
+    agent = ResearcherAgent(search_tool=_FakeSearch(hits), llm=llm)
+
+    out, _ = await agent.run_researcher("job12", "topic")
+
+    assert len(llm.calls) == 2
+    assert "at least 2 DISTINCT pool entries" in llm.calls[1]["user_prompt"]
