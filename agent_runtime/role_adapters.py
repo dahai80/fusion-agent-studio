@@ -339,21 +339,21 @@ class McpRetrievalSearch:
         )
 
     async def search_academic(self, query: str, max_results: int = 5) -> list[RawSearchHit]:
-        return await self._search(query, max_results)
+        return await self._search(query, max_results, source_kind="academic")
 
     async def search_web(self, query: str, max_results: int = 5) -> list[RawSearchHit]:
-        return await self._search(query, max_results)
+        return await self._search(query, max_results, source_kind="web")
 
-    async def _search(self, query: str, max_results: int) -> list[RawSearchHit]:
+    async def _search(self, query: str, max_results: int, *, source_kind: str) -> list[RawSearchHit]:
         normalized = query.strip()[: self.MAX_QUERY_CHARS]
         if not normalized:
             raise RoleValidationError("SEARCH_QUERY_INVALID", "Search query must not be empty", "query")
-        arguments: dict[str, Any] = {"query": normalized, "mode": self._mode}
+        arguments: dict[str, Any] = {"query": normalized, "mode": self._mode, "source_kind": source_kind}
         if self._tenant_id:
             arguments["tenant_id"] = self._tenant_id
         if self._attachments:
             arguments["attachments"] = self._attachments
-        logger.info("MCP retrieval search started mode=%s hits_cap=%d", self._mode, max_results)
+        logger.info("MCP retrieval search started mode=%s source_kind=%s hits_cap=%d", self._mode, source_kind, max_results)
         try:
             response = await self._transport.call_tool(self.RETRIEVAL_TOOL, arguments)
         except Exception as exc:

@@ -99,6 +99,7 @@ STRICT CONTRACT & BUDGET RULES:
    - Only use facts/numbers/ref_ids present in dossier excerpts. Copy Citation objects verbatim into slide.citations.
    - Every [R*] in slide text MUST exist in slide's citations array.
    - comparison_matrix, kpi_grid, chart_callout slides MUST have non-empty citations.
+   - Never emit all-zero series as measured results. If the dossier has no verifiable non-zero quantitative evidence, change this slide to two_column_split with an explicit data unavailable heading and cite the evidence limitation; do not invent values.
 5. High Signal-to-Noise: replace filler with concrete mechanisms, paper names, parameter scales, quantified deltas. Put caveats in speaker_notes.
 
 Output ONLY valid JSON: {"slides": [SlideNode, ...]}. No markdown fences or commentary."""
@@ -119,7 +120,9 @@ DIAGNOSTIC-TO-FIX PLAYBOOK:
    Inspect neighbor_layouts. Change dirty slide's layout (and rebuild body.kind) to a semantic layout distinct from BOTH neighbors.
 5. W_MISSING_CITATION:
    Attach verified Citation objects from available_citations. NEVER fabricate citations.
-6. [TELEMETRY] too sparse (whitespace > 0.68):
+6. E_MISSING_EVIDENCE:
+   Remove the all-zero chart; change the slide to two_column_split with an explicit data unavailable heading and explain the missing evidence. Never replace zero values with invented measurements.
+7. [TELEMETRY] too sparse (whitespace > 0.68):
    Enrich with concrete metrics, takeaway bar, or complementary card from available_citations/dossier. No empty fluff.
 
 L1 FORCED DOWNGRADE PROTOCOL (HIGHEST PRIORITY):
