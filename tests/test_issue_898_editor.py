@@ -424,3 +424,28 @@ def test_skeleton_user_prompt_includes_compact_dossier():
     assert "sec_papers" in text
     assert "R1" in text
     assert len(text) < 5000
+
+
+def test_normalize_slide_titles_backfills_from_takeaway_and_body():
+    from agent_runtime.editor import EditorAgent
+
+    slides = [
+        {"slide_id": "s1", "title": "", "takeaway": "推理成本下降 10x", "body": {}},
+        {"slide_id": "s2", "title": "  ", "takeaway": "", "body": {"cards": [{"heading": "并行采样", "points": ["x"]}]}},
+        {"slide_id": "s3", "title": "", "takeaway": "", "body": {"framing_question": "为何本地部署？"}},
+        {"slide_id": "s4", "title": "", "takeaway": "", "body": {}},
+    ]
+    fixed = EditorAgent._normalize_slide_titles(slides, {"chapter_title": "差距结论"})
+    assert fixed == 4
+    assert slides[0]["title"] == "推理成本下降 10x"
+    assert slides[1]["title"] == "并行采样"
+    assert slides[2]["title"] == "为何本地部署？"
+    assert slides[3]["title"] == "差距结论"
+
+
+def test_normalize_slide_titles_keeps_valid_titles():
+    from agent_runtime.editor import EditorAgent
+
+    slides = [{"slide_id": "s1", "title": "已有标题", "takeaway": "被保留"}]
+    assert EditorAgent._normalize_slide_titles(slides, {"chapter_title": "ch"}) == 0
+    assert slides[0]["title"] == "已有标题"
