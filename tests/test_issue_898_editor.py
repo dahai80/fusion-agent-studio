@@ -406,6 +406,20 @@ async def test_author_chapter_backfills_citation_labels_from_dossier():
     assert cites[2]["label"] == "R9"
 
 
+def test_section_prompt_forbids_zero_valued_measured_charts():
+    from agent_runtime.editor import SECTION_AUTHOR_SYSTEM_PROMPT
+
+    assert "all-zero" in SECTION_AUTHOR_SYSTEM_PROMPT
+    assert "data unavailable" in SECTION_AUTHOR_SYSTEM_PROMPT
+
+
+def test_patcher_prompt_rejects_zero_valued_measured_charts():
+    from agent_runtime.editor import PATCHER_SYSTEM_PROMPT
+
+    assert "E_MISSING_EVIDENCE" in PATCHER_SYSTEM_PROMPT
+    assert "all-zero" in PATCHER_SYSTEM_PROMPT
+
+
 def test_normalize_citation_labels_skips_preserved_fields():
     from agent_runtime.editor import EditorAgent
 

@@ -118,6 +118,7 @@ async def test_search_academic_calls_fusion_retrieval_search_public():
     assert call["name"] == "fusion_retrieval_search"
     assert call["arguments"]["query"] == "attention kernels"
     assert call["arguments"]["mode"] == "public"
+    assert call["arguments"]["source_kind"] == "academic"
     assert "tenant_id" not in call["arguments"]
     assert "attachments" not in call["arguments"]
     assert search.last_degraded_mode == ""
@@ -135,6 +136,7 @@ async def test_private_scope_passes_tenant_and_attachments():
     assert call["arguments"]["mode"] == "private"
     assert call["arguments"]["tenant_id"] == "t-1"
     assert call["arguments"]["attachments"] == ["attach text one"]
+    assert call["arguments"]["source_kind"] == "web"
     assert "attach text one" not in call["arguments"]["query"]
 
 
