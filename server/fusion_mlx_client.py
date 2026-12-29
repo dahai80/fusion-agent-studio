@@ -263,14 +263,17 @@ class FusionMLXClient:
         # for non-streaming calls every byte (headers then body) arrives
         # from the stalled socket, so read timeout is the first-byte guard.
         first_byte = _llm_first_byte_seconds()
+        # getattr: partially initialized instances (tests build clients via
+        # __new__) may not carry the __init__ deadline; fall back to env.
+        timeout = getattr(self, "timeout", None) or _llm_deadline_seconds()
         if first_byte <= 0:
-            return self.timeout
+            return timeout
         return httpx.Timeout(
-            self.timeout,
+            timeout,
             read=first_byte,
-            write=self.timeout,
-            connect=self.timeout,
-            pool=self.timeout,
+            write=timeout,
+            connect=timeout,
+            pool=timeout,
         )
 
     @property
