@@ -22,7 +22,11 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
-- fix(research): #985 run adaptive research with transient history instead of an unknown session, reject empty or incomplete generations (explicit stop and a blank-line-delimited stream terminator required), distinguish insufficient evidence, reserve synthesis within the step budget (minimum four), and support opt-in local KV branch hints.
+## 0.19.30 (2026-12-29)
+
+- fix(research): #985 `research.adaptive` now runs through real chat with transient per-run history instead of an unregistered session id — zero-model-call "fake progress" is gone. Steps count completed turns; empty, non-stop-finished, or unterminated-stream generations fail the run (`status: error`) instead of being reported as answers; INSUFFICIENT no longer matches the SUFFICIENT substring; synthesis is reserved within the step budget (minimum four, default ten, cap twenty). Opt-in local KV branch hints via `FUSION_RESEARCH_KV_BRANCH=1` (loopback transports only, opaque per-run branch id, synthesis sends the end marker). / 研究流程接入真实模型调用，步数按完成轮次计，空/未完成生成显式失败。
+- fix(teams): #989 `teams.register` is idempotent — an identical re-register returns ok with `reregistered: true` and leaves the live team, its spend ledger (#859 reset stays new-registration-only) and the persisted snapshot untouched (declare-once for callers that re-register before every run); a drifted definition is rejected with `reason_code: teams_definition_changed` plus a field-level diff instead of a bare error or silent replacement. Member ordering and spec text are normalized out of the comparison. / 重复注册幂等化，定义漂移返回字段级 diff。
+- test(trainer): #986 DPO failure-propagation tests inject a deterministic rejection at the trainer boundary instead of depending on a reachable (or unreachable) live training service; the dispatcher test awaits the scheduled task to its terminal error. Test-only; a live endpoint is not a test fixture. / 训练链路测试改为确定性注入，不再依赖真实服务可达性。
 
 ## 0.19.29 (2026-12-27)
 
