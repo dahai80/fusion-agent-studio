@@ -42,6 +42,12 @@ Run, build, and orchestrate AI agents entirely on your Mac — no cloud, no API 
 
 For a trusted local Fusion gateway with KV branch support, set `FUSION_RESEARCH_KV_BRANCH=1` in the daemon environment. Each run requests a separate opaque eviction hint. Synthesis ends the hint without a separate generation. Cancellation or failure can leave it until engine expiry. Only the default HTTP loopback transport is eligible; the hint does not pin routing or guarantee a cache hit. Unset the variable to stop requesting hints. Ordinary chat does not opt in.
 
+## LLM timeout contract
+
+The LLM client owns the transport deadline: `FUSION_LLM_DEADLINE_S` (default 900s, legacy alias `FUSION_LLM_TIMEOUT`) is the total per-attempt budget, and the built-in retry ladder (`FUSION_LLM_RETRY_MAX`, default 3) repeats transient failures inside it. For the retry ladder to be meaningful, the **outer caller wait must exceed `FUSION_LLM_DEADLINE_S × 2`** — a retry that starts at the caller's boundary can never deliver.
+
+A fully-stalled upstream (no first byte, no error) is a distinct failure mode from slow generation; in non-streaming mode the two are indistinguishable. Set `FUSION_LLM_FIRST_BYTE_S` (seconds, default 0 = disabled) to cap the per-read wait: a stalled attempt fails early and retries while the caller is still waiting. Only enable it when legitimate upstreams always start producing bytes within the budget (e.g. streaming/first-token upstreams behind the gateway) — a non-streaming upstream that sends nothing until full completion would have slow generations cut off. Native streaming transport is the proper fix and remains future work.
+
 ## Quick Start
 
 ### Prerequisites
