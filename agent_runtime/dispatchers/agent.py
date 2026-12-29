@@ -908,17 +908,34 @@ class AgentDispatcher(SubDispatcher):
         return {"steps": results, "result": final_result, "skill_name": skill_name}
 
     async def _handle_research_adaptive(self, params: dict) -> dict:
-        question = params.get("question", "")
-        max_steps = min(params.get("max_steps", 10), 20)
-        _web_search = params.get("web_search", True)
-        if not question:
-            return {"status": "error", "message": "question parameter required"}
+        import re
+        import uuid
 
+        from ..chat_engine import ChatSession
+
+        question = params.get("question", "")
+        if not isinstance(question, str) or not question.strip():
+            return {"status": "error", "message": "question parameter required"}
+        max_steps = params.get("max_steps", 10)
+        if type(max_steps) is not int or max_steps < 4:
+            return {"status": "error", "message": "max_steps must be an integer of at least 4"}
+        max_steps = min(max_steps, 20)
         chat_engine = self._daemon._get_chat_engine()
-        session_id = f"research-adaptive-{id(params):012x}"
+        session = ChatSession(mode="research")
+        enabled = os.getenv("FUSION_RESEARCH_KV_BRANCH") == "1"
+        branch_id = uuid.uuid4().hex if enabled else None
         findings = []
         citations = []
         steps_taken = 0
+
+        async def ask(prompt: str, *, end: bool = False) -> str:
+            nonlocal steps_taken
+            branch = None
+            if branch_id:
+                branch = {"id": branch_id, "version": steps_taken + 1, "end": end}
+            text = await chat_engine.research_turn(session, prompt, branch)
+            steps_taken += 1
+            return text
 
         decompose_prompt = (
             f"Break down the following question into 2-4 key sub-questions that need to be researched. "
@@ -926,13 +943,7 @@ class AgentDispatcher(SubDispatcher):
             f"Question: {question}"
         )
         try:
-            decomp_text = ""
-            async for ev in chat_engine.send(session_id, decompose_prompt, mode="research"):
-                if ev.type.value == "token":
-                    decomp_text += ev.content
-            steps_taken += 1
-            import re
-
+            decomp_text = await ask(decompose_prompt)
             sub_questions = re.findall(r"## Sub-question \d+:\s*(.+)", decomp_text)
             if not sub_questions:
                 sub_questions = [
@@ -953,98 +964,68 @@ class AgentDispatcher(SubDispatcher):
                 "research.adaptive: decomposed into %d sub-questions",
                 len(sub_questions),
             )
-        except Exception as e:
-            findings.append({"step": "decompose", "error": str(e)})
-            sub_questions = [question]
-
-        for sq in sub_questions:
-            if steps_taken >= max_steps:
-                break
-            search_prompt = (
-                f"Research this sub-question thoroughly. Provide specific facts, data, and cite sources.\n\n"
-                f"Sub-question: {sq}\n\n"
-                f"Original question: {question}"
-            )
-            try:
-                search_text = ""
-                async for ev in chat_engine.send(session_id, search_prompt, mode="research"):
-                    if ev.type.value == "token":
-                        search_text += ev.content
-                steps_taken += 1
+            # Reserve the sufficiency check and synthesis within the step budget.
+            for sq in sub_questions[: max_steps - 3]:
+                search_prompt = (
+                    f"Research this sub-question thoroughly. Provide specific facts, data, and cite sources.\n\n"
+                    f"Sub-question: {sq}\n\n"
+                    f"Original question: {question}"
+                )
+                search_text = await ask(search_prompt)
                 findings.append(
                     {"step": "search", "sub_question": sq, "result": search_text[:4000]}
                 )
                 url_pattern = re.findall(r'https?://[^\s)\]<>"]+', search_text)
                 for url in url_pattern[:3]:
                     citations.append({"url": url, "context": sq})
-            except Exception as e:
-                findings.append({"step": "search", "sub_question": sq, "error": str(e)})
 
-        sufficient = False
-        sufficiency_prompt = (
-            f"Given the following research findings, determine if they sufficiently answer the original question. "
-            f"Respond with ONLY 'SUFFICIENT' or 'INSUFFICIENT' followed by a brief reason.\n\n"
-            f"Original question: {question}\n\n"
-            f"Findings so far:\n"
-            + "\n".join(
-                f"- {f.get('sub_question', f.get('step', ''))}: {f.get('result', f.get('raw', ''))[:500]}"
-                for f in findings
-                if "error" not in f
-            )
-        )
-        try:
-            suff_text = ""
-            async for ev in chat_engine.send(session_id, sufficiency_prompt, mode="research"):
-                if ev.type.value == "token":
-                    suff_text += ev.content
-            sufficient = "SUFFICIENT" in suff_text.upper()
-            steps_taken += 1
-        except Exception:
-            sufficient = True
-
-        if not sufficient and steps_taken < max_steps:
-            extra_prompt = (
-                f"The previous research was deemed insufficient. Provide additional information "
-                f"to fully answer the question.\n\n"
+            sufficiency_prompt = (
+                f"Given the following research findings, determine if they sufficiently answer the original question. "
+                f"Respond with ONLY 'SUFFICIENT' or 'INSUFFICIENT' followed by a brief reason.\n\n"
                 f"Original question: {question}\n\n"
-                f"What's missing or needs more depth?"
+                f"Findings so far:\n"
+                + "\n".join(
+                    f"- {f.get('sub_question', f.get('step', ''))}: {f.get('result', f.get('raw', ''))[:500]}"
+                    for f in findings
+                    if "error" not in f
+                )
             )
-            try:
-                extra_text = ""
-                async for ev in chat_engine.send(session_id, extra_prompt, mode="research"):
-                    if ev.type.value == "token":
-                        extra_text += ev.content
-                steps_taken += 1
+            suff_text = await ask(sufficiency_prompt)
+            sufficient = bool(re.match(r"SUFFICIENT\b", suff_text.strip(), re.IGNORECASE))
+            if not sufficient and steps_taken + 1 < max_steps:
+                extra_prompt = (
+                    f"The previous research was deemed insufficient. Provide additional information "
+                    f"to fully answer the question.\n\n"
+                    f"Original question: {question}\n\n"
+                    f"What's missing or needs more depth?"
+                )
+                extra_text = await ask(extra_prompt)
                 findings.append({"step": "supplement", "result": extra_text[:4000]})
-            except Exception as e:
-                findings.append({"step": "supplement", "error": str(e)})
 
-        synthesize_prompt = (
-            f"Synthesize all the research findings into a comprehensive, well-structured response. "
-            f"Include specific facts and cite sources where possible.\n\n"
-            f"Original question: {question}\n\n"
-            f"Research findings:\n"
-            + "\n\n".join(
-                f"[{f.get('step', 'step')}] {f.get('sub_question', '')}\n{f.get('result', f.get('raw', ''))[:2000]}"
-                for f in findings
-                if "error" not in f
+            synthesize_prompt = (
+                f"Synthesize all the research findings into a comprehensive, well-structured response. "
+                f"Include specific facts and cite sources where possible.\n\n"
+                f"Original question: {question}\n\n"
+                f"Research findings:\n"
+                + "\n\n".join(
+                    f"[{f.get('step', 'step')}] {f.get('sub_question', '')}\n{f.get('result', f.get('raw', ''))[:2000]}"
+                    for f in findings
+                    if "error" not in f
+                )
             )
-        )
-        try:
-            final_answer = ""
-            async for ev in chat_engine.send(session_id, synthesize_prompt, mode="research"):
-                if ev.type.value == "token":
-                    final_answer += ev.content
-            steps_taken += 1
-        except Exception as e:
-            final_answer = f"Synthesis error: {e}"
+            final_answer = await ask(synthesize_prompt, end=True)
+        except Exception as exc:
+            logger.error(
+                "research.adaptive failed after %d steps: %s", steps_taken, type(exc).__name__
+            )
+            return {"status": "error", "message": "Research failed", "steps_taken": steps_taken}
 
         logger.info(
-            "research.adaptive: question=%s steps=%d sufficient=%s citations=%d",
-            question[:50],
+            "research.adaptive: steps=%d sufficient=%s citations=%d branch_requested=%s",
             steps_taken,
             sufficient,
             len(citations),
+            enabled,
         )
         return {
             "answer": final_answer,

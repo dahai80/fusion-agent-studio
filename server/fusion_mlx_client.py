@@ -263,6 +263,8 @@ class FusionMLXClient:
         temperature: float = 0.7,
         max_tokens: int = 4096,
         stream: bool = False,
+        *,
+        require_completion: bool = False,
         **kwargs,
     ) -> LLMResponse:
         """Call fusion-mlx's /v1/chat/completions endpoint.
@@ -334,6 +336,11 @@ class FusionMLXClient:
         # ('NoneType' object is not subscriptable) and killed the whole
         # graph.execute. Surface a readable error instead.
         choices = data.get("choices") or []
+        if require_completion and (
+            data.get("error") or not choices or not choices[0].get("finish_reason")
+        ):
+            logger.error("Missing or invalid research completion receipt")
+            return LLMResponse(content="", finish_reason="error", usage=_normalize_usage(data.get("usage")))
         if not choices:
             err = data.get("error") or data
             raise RuntimeError(f"chat/completions returned no choices: {str(err)[:300]}")
@@ -425,6 +432,8 @@ class FusionMLXClient:
         tools: list[dict] | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        *,
+        require_completion: bool = False,
         **kwargs,
     ) -> AsyncIterator[StreamChunk]:
         """Stream chat completions from fusion-mlx.
@@ -479,24 +488,39 @@ class FusionMLXClient:
                 )
                 await asyncio.sleep(delay)
 
+        finished = False
+        pending = None
         try:
             async for line in response.aiter_lines():
-                if not line.startswith("data: "):
+                if line.startswith("data:"):
+                    if require_completion and pending is not None:
+                        raise RuntimeError("Multiple data lines in research stream frame")
+                    pending = line[5:].lstrip()
+                elif line:
                     continue
-                data_str = line[6:]
+                if pending is None or (require_completion and line):
+                    continue
+                data_str, pending = pending, None
                 if data_str.strip() == "[DONE]":
-                    break
+                    return
                 try:
                     data = json.loads(data_str)
-                except json.JSONDecodeError:
+                except json.JSONDecodeError as exc:
+                    if require_completion:
+                        raise RuntimeError("Malformed research stream frame") from exc
                     logger.warning("Failed to parse SSE chunk: %s", data_str[:100])
                     continue
 
+                if data.get("error"):
+                    raise RuntimeError("Upstream chat stream returned an error")
                 choices = data.get("choices") or [{}]
                 choice = choices[0]
                 delta = choice.get("delta") or {}
                 finish_reason = choice.get("finish_reason")
                 usage = data.get("usage")
+                if require_completion and finished and (delta or finish_reason):
+                    raise RuntimeError("Unexpected generation after research finish")
+                finished = finished or bool(finish_reason)
 
                 chunk = StreamChunk(
                     delta_content=delta.get("content") or "",
@@ -506,6 +530,8 @@ class FusionMLXClient:
                     delta_reasoning=_reasoning_delta(delta),
                 )
                 yield chunk
+            if require_completion:
+                raise RuntimeError("Research stream ended before [DONE]")
         finally:
             await stream_cm.__aexit__(None, None, None)
 
