@@ -110,7 +110,13 @@ def test_training_service_run_rlsl_rejects_bad_method():
 
 
 @pytest.mark.skipif(not _HAS_FUSION_TRAINER, reason="fusion_trainer not installed")
-def test_training_service_run_rlsl_surfaces_upstream_error():
+def test_training_service_run_rlsl_surfaces_upstream_error(monkeypatch):
+    from fusion_trainer.rlsl import RLSLEngine
+
+    def reject(self):
+        raise RuntimeError("fixture: DPO submission rejected")
+
+    monkeypatch.setattr(RLSLEngine, "run", reject)
     svc = TrainingService()
     result = svc.run_rlsl(model="m", method="dpo", dataset=_write_pref_dataset())
     assert "run_id" in result
@@ -118,26 +124,22 @@ def test_training_service_run_rlsl_surfaces_upstream_error():
     status = svc.run_status(result["run_id"])
     assert status["method"] == "dpo"
     assert status["status"] == "error"
-    err = status.get("error", "")
-    assert err, "upstream error must surface into run status"
-    assert (
-        "create_dpo_job" in err
-        or "fusion-mlx" in err
-        or "401" in err
-        or "404" in err
-        or "Connection refused" in err
-        or "11432" in err
-    ), f"unrecognized upstream error: {err}"
+    assert status["error"] == "fixture: DPO submission rejected"
 
 
-def test_trainer_rlsl_handler_schedules_task_and_surfaces_error():
+async def test_trainer_rlsl_handler_schedules_task_and_surfaces_error(monkeypatch):
+    async def reject(dataset, model, method, preset):
+        raise RuntimeError("fixture: scheduled DPO rejected")
+
+    monkeypatch.setattr("agent_runtime.training_service._run_rlsl", reject)
     d = TrainerDispatcher(_FakeDaemon())
-    result = asyncio.run(
-        d._handle_rlsl({"model": "m", "method": "dpo", "dataset": _write_pref_dataset()})
-    )
+    result = await d._handle_rlsl({"model": "m", "method": "dpo", "dataset": _write_pref_dataset()})
     assert result["run_id"]
+    await d._training_tasks[result["run_id"]]
     status = d._service().run_status(result["run_id"])
     assert status["method"] == "dpo"
+    assert status["status"] == "error"
+    assert status["error"] == "fixture: scheduled DPO rejected"
 
 
 # ---------------------------------------------------------------------------
