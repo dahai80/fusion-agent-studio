@@ -165,6 +165,36 @@ def team_spec_path(team_rt) -> str:
     return str(team_rt.state_dir) + "/" + SPEC_FILENAME
 
 
+def _normalized_definition(raw: dict) -> dict:
+    # Issue #989: register comparison normalizes the raw params so a caller
+    # re-declaring the same team (member order, spec reseed text) is treated
+    # as idempotent; spec is excluded because SPEC.md is seeded exactly once
+    # by design (#745) and edited via teams.spec_write.
+    norm = {k: v for k, v in (raw or {}).items() if k not in ("spec", "spec_text")}
+    members = norm.get("members")
+    if isinstance(members, list):
+        norm["members"] = sorted(
+            (m for m in members if isinstance(m, dict)),
+            key=lambda m: str(m.get("name", "")),
+        )
+    return norm
+
+
+def _definition_diff(saved: dict, raw: dict) -> list:
+    # Issue #989: field-level diff between the registered definition params
+    # and an incoming re-register, so definition drift surfaces instead of
+    # silently keeping (or clobbering) the live team.
+    a = _normalized_definition(saved)
+    b = _normalized_definition(raw)
+    diff = []
+    for key in sorted(set(a) | set(b)):
+        va = json.dumps(a.get(key), sort_keys=True, default=str)
+        vb = json.dumps(b.get(key), sort_keys=True, default=str)
+        if va != vb:
+            diff.append("%s: %s -> %s" % (key, va[:120], vb[:120]))
+    return diff
+
+
 def _init_spec_file(state_dir: str, team_name: str, initial_text: str):
     # #745: teams.register seeds SPEC.md exactly once — a pre-existing file
     # (e.g. from a re-register or manual edit) is never clobbered.
@@ -733,7 +763,49 @@ class TeamsDispatcher(SubDispatcher):
         except (TypeError, ValueError) as e:
             return self._error(e)
         if definition.name in self._registry():
-            return {"status": "error", "message": f"team already registered: {definition.name}"}
+            # Issue #989: declare-once semantics. An identical re-register is
+            # idempotent (ok, live team and its spend ledger untouched — the
+            # #859 ledger reset only applies to a genuinely new registration);
+            # a drifted definition surfaces a field-level diff and keeps the
+            # live team instead of silently resurrecting either version.
+            saved = self._definition_params().get(definition.name) or {}
+            diff = _definition_diff(saved, raw)
+            if not diff:
+                team_rt = self._registry()[definition.name]
+                band = (
+                    "simple"
+                    if count <= FANOUT_SIMPLE_MAX
+                    else "complex"
+                    if count <= FANOUT_COMPLEX_MAX
+                    else "hard"
+                )
+                logger.info("teams.register idempotent re-register name=%s", definition.name)
+                return {
+                    "status": "ok",
+                    "name": definition.name,
+                    "namespace_key": definition.namespace_key,
+                    "memory_anchor": definition.memory_anchor,
+                    "members": [m.name for m in definition.members],
+                    "state_dir": team_rt.state_dir,
+                    "fanout_band": band,
+                    "warning": TOKEN_MULTIPLIER_WARNING if band == "hard" else "",
+                    "role_templates": sorted(templates),
+                    "reregistered": True,
+                }
+            logger.warning(
+                "teams.register definition drift name=%s fields=%s",
+                definition.name,
+                [entry.split(":", 1)[0] for entry in diff],
+            )
+            return {
+                "status": "error",
+                "reason_code": "teams_definition_changed",
+                "message": (
+                    f"team {definition.name} is already registered with a different "
+                    "definition; align the definition or disband the team first"
+                ),
+                "diff": diff,
+            }
         team_rt = TeamRuntime(
             definition,
             runner=self._kernel_runner(),

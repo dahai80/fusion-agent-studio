@@ -78,9 +78,11 @@ async def test_register_initial_spec_text(daemon):
 async def test_re_register_does_not_clobber(daemon):
     res, _ = await _register(daemon, {"spec": "Original body"})
     assert res["status"] == "ok"
+    # Issue #989: identical re-register is idempotent; SPEC.md stays seeded
+    # exactly once either way (#745 invariant).
     again = await _run(daemon, "teams.register", {"definition": _definition()})
-    assert again["status"] == "error"
-    assert "already registered" in again["message"]
+    assert again["status"] == "ok"
+    assert again.get("reregistered") is True
     text = open(res["state_dir"] + "/SPEC.md", encoding="utf-8").read()
     assert text.startswith("Original body")
 
