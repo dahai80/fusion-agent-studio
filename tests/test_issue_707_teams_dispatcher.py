@@ -115,12 +115,20 @@ class TestRegisterAndBoard:
         assert [t["name"] for t in listing["teams"]] == ["pair"]
 
     async def test_register_duplicate_rejected(self, daemon):
+        # Issue #989: identical re-register is now idempotent (declare-once);
+        # only a drifted definition is rejected, with a field-level diff.
         rt, _client = _runtime()
         daemon._get_runtime = lambda: rt
         first = await _run(daemon, "teams.register", {"definition": _definition()})
         assert first["status"] == "ok"
         again = await _run(daemon, "teams.register", {"definition": _definition()})
-        assert again["status"] == "error"
+        assert again["status"] == "ok"
+        assert again.get("reregistered") is True
+        drifted = _definition()
+        drifted["max_depth"] = 2
+        res = await _run(daemon, "teams.register", {"definition": drifted})
+        assert res["status"] == "error"
+        assert res["reason_code"] == "teams_definition_changed"
 
     async def test_register_invalid_definition_typed_error(self, daemon):
         rt, _client = _runtime()
