@@ -22,6 +22,8 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+- fix(research): #985 run adaptive research with transient history instead of an unknown session, reject empty or incomplete generations (explicit stop and a blank-line-delimited stream terminator required), distinguish insufficient evidence, reserve synthesis within the step budget (minimum four), and support opt-in local KV branch hints.
+
 ## 0.19.29 (2026-12-27)
 
 - fix(roles): #965 `finish_reason=length` now raises `MODEL_OUTPUT_TRUNCATED` (first call and resample path) instead of surfacing a misleading `MODEL_OUTPUT_INVALID` / "not valid JSON" after a futile byte-identical resample; `FUSION_AGENT_STUDIO_ROLE_MAX_TOKENS` (shipped in 0.19.28 via #966) documented as the deployment knob. / 角色输出被截断时返回专用的截断错误码，不再误报 JSON 无效。

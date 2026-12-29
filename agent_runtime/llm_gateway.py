@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -494,10 +495,14 @@ class LLMGateway:
                             rx_exc,
                         )
 
+            default_name = self._default_model if model in ("", "default") else model
+            tried_default = target_config.provider == "local" and target_config.name == default_name
             for fallback in self.get_fallback_chain(capability=capability):
                 if fallback.name == target_config.name:
                     continue
                 try:
+                    if fallback.provider == "local" and fallback.name == default_name:
+                        tried_default = True
                     fb_start = time.time()
                     result = await self._call_model_async(
                         fallback,
@@ -515,7 +520,8 @@ class LLMGateway:
                     self._record_failure(fallback.name, time.time() - fb_start)
                     logger.warning("Fallback model %s also failed: %s", fallback.name, fb_exc)
 
-            if self._default_client:
+            # A failed branch update must not be submitted twice via the same route.
+            if self._default_client and not (tried_default and kwargs.get("kv_branch")):
                 logger.info("All models failed, falling back to default client")
                 return await self._call_default_client(
                     messages,
@@ -687,6 +693,16 @@ class LLMGateway:
                 return False
         return len(self._models) > 0
 
+    def _filter_branch(self, kwargs: dict, local: bool) -> None:
+        if "kv_branch" not in kwargs:
+            return
+        endpoint = str(getattr(self._default_client, "base_url", "")).rstrip("/")
+        if not local or not re.fullmatch(
+            r"http://(?:localhost|127\.0\.0\.1|\[::1\]):[0-9]{1,5}/v1", endpoint
+        ):
+            kwargs.pop("kv_branch")
+            logger.debug("Omitting KV branch outside the local default transport")
+
     async def chat_stream(
         self,
         messages: list[dict],
@@ -722,6 +738,11 @@ class LLMGateway:
             }
             return
 
+        self._filter_branch(
+            kwargs,
+            client is self._default_client
+            and (not target_config or target_config.provider == "local"),
+        )
         temp = temperature if temperature is not None else 0.7
         mtokens = max_tokens if max_tokens is not None else 4096
 
@@ -853,6 +874,7 @@ class LLMGateway:
         # payload.update(kwargs) path covers it as fallback).
         tool_choice = kwargs.pop("tool_choice", None)
 
+        self._filter_branch(kwargs, self._default_client is not None and config.provider == "local")
         if self._default_client and config.provider == "local":
             try:
                 resp = await self._default_client.chat(
@@ -939,6 +961,7 @@ class LLMGateway:
             await sem.acquire()
         try:
             resolved_model = self._default_model if model in ("", "default") else model
+            self._filter_branch(kwargs, True)
             resp = await self._default_client.chat(
                 model=resolved_model,
                 messages=messages,

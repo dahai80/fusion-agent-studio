@@ -512,10 +512,34 @@ class ChatEngine:
             "total_messages": len(session.messages),
         }
 
+    async def research_turn(self, session: ChatSession, prompt: str, branch: dict | None) -> str:
+        if not self.runtime or not self.runtime.llm_gateway:
+            raise RuntimeError("Research requires an LLM gateway")
+        user = ChatMessage(role="user", content=prompt, mode="research")
+        session.add_message(user, parent_id=session.active_branch)
+        parts = []
+        async for event in self._execute_simple(
+            session, prompt, kv_branch=branch, require_completion=True
+        ):
+            if event.type == ChatEventType.ERROR:
+                raise RuntimeError("Research generation failed")
+            if event.type == ChatEventType.TOKEN:
+                parts.append(event.content)
+        answer = "".join(parts)
+        if not answer.strip():
+            raise RuntimeError("Empty research response")
+        session.add_message(
+            ChatMessage(role="assistant", content=answer, mode="research"), parent_id=user.id
+        )
+        return answer
+
     async def _execute_simple(
         self,
         session: ChatSession,
         message: str,
+        *,
+        kv_branch: dict | None = None,
+        require_completion: bool = False,
     ) -> AsyncIterator[ChatEvent]:
         if not self.runtime or not self.runtime.llm_gateway:
             yield ChatEvent(type=ChatEventType.TOKEN, content="[no LLM available]")
@@ -540,12 +564,20 @@ class ChatEngine:
             return
         usage: dict = {}
         content_parts: list[str] = []
+        options: dict[str, Any] = {"kv_branch": kv_branch} if kv_branch else {}
+        if require_completion:
+            options["require_completion"] = True
+        finish_reason = None
         try:
             if self.runtime.mlx:
                 async for chunk in self.runtime.llm_gateway.chat_stream(
                     messages=history,
                     model="default",
+                    **options,
                 ):
+                    finish_reason = chunk.get("finish_reason") or finish_reason
+                    if finish_reason == "error":
+                        raise RuntimeError("LLM gateway stream failed")
                     if chunk.get("delta_content"):
                         content_parts.append(chunk["delta_content"])
                         yield ChatEvent(type=ChatEventType.TOKEN, content=chunk["delta_content"])
@@ -559,10 +591,13 @@ class ChatEngine:
                                 args=tc,
                             )
             else:
-                resp = await self.runtime.llm_gateway.chat(messages=history, model="default")
+                resp = await self.runtime.llm_gateway.chat(
+                    messages=history, model="default", **options
+                )
                 # Audit E-12: the gateway finish_reason=="error" sentinel with
                 # content="" does not mean success.
-                if getattr(resp, "finish_reason", "") == "error":
+                finish_reason = getattr(resp, "finish_reason", None)
+                if finish_reason == "error":
                     err = (getattr(resp, "usage", None) or {}).get("error", "gateway error")
                     raise RuntimeError(f"LLM gateway error: {err}")
                 usage = getattr(resp, "usage", None) or {}
@@ -572,6 +607,8 @@ class ChatEngine:
             funnel.post_llm(
                 ctx, "chat.simple", "default", usage=usage, content="".join(content_parts)
             )
+            if require_completion and finish_reason != "stop":
+                raise RuntimeError("Research generation did not complete")
         except Exception as e:
             logger.error("ChatEngine _execute_simple error: %s", e)
             yield ChatEvent(type=ChatEventType.ERROR, content=str(e))
