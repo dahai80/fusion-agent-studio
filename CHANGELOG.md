@@ -22,6 +22,10 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+## 0.19.31 (2026-12-30)
+
+- fix(llm): #992 `FusionMLXClient` gains an opt-in per-read stall budget via `FUSION_LLM_FIRST_BYTE_S` — when set (> 0), each read wait is capped at that budget while the total deadline stays on connect/write/pool, so a fully-stalled upstream (accepts connection, sends nothing) no longer consumes the caller's entire outer wait and the #649 retry ladder can actually land inside it. Default (unset/0/invalid) keeps the single-deadline behavior. Applies to both `chat()` and `chat_stream()`. Documented contract: the outer caller wait must exceed `FUSION_LLM_DEADLINE_S × attempts`; streaming-native transport remains future work. / 可选首字节超时预算，卡死上游不再吃满外层等待。
+
 ## 0.19.30 (2026-12-29)
 
 - fix(research): #985 `research.adaptive` now runs through real chat with transient per-run history instead of an unregistered session id — zero-model-call "fake progress" is gone. Steps count completed turns; empty, non-stop-finished, or unterminated-stream generations fail the run (`status: error`) instead of being reported as answers; INSUFFICIENT no longer matches the SUFFICIENT substring; synthesis is reserved within the step budget (minimum four, default ten, cap twenty). Opt-in local KV branch hints via `FUSION_RESEARCH_KV_BRANCH=1` (loopback transports only, opaque per-run branch id, synthesis sends the end marker). / 研究流程接入真实模型调用，步数按完成轮次计，空/未完成生成显式失败。
