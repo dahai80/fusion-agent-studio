@@ -115,6 +115,28 @@ def _llm_deadline_seconds() -> float:
     return 900.0
 
 
+def _llm_first_byte_seconds() -> float:
+    # Issue #992: a fully-stalled upstream (no first byte, no error) is a
+    # distinct failure mode from slow generation — in non-streaming mode
+    # nothing is sent until completion, so the two are indistinguishable
+    # without streaming. FUSION_LLM_FIRST_BYTE_S (default 0 = disabled)
+    # opts a deployment into a per-read stall budget: the stalled attempt
+    # fails early, the #649 retry ladder lands inside the caller's outer
+    # wait instead of at its boundary. Only enable it when legitimate
+    # non-streaming generations always start producing bytes within the
+    # budget (streaming/first-token upstreams), otherwise slow generations
+    # would be cut off.
+    raw = os.environ.get("FUSION_LLM_FIRST_BYTE_S", "").strip()
+    if not raw:
+        return 0.0
+    try:
+        value = float(raw)
+        return value if value > 0 else 0.0
+    except ValueError:
+        logger.warning("invalid FUSION_LLM_FIRST_BYTE_S=%r, ignoring", raw)
+        return 0.0
+
+
 def _llm_retry_config() -> RetryPolicy:
     # #649: transient 5xx / connection resets used to kill pipeline nodes
     # on a single 503 even though the backend recovered seconds later.
@@ -235,6 +257,25 @@ class FusionMLXClient:
         self.timeout = timeout if timeout is not None else _llm_deadline_seconds()
         self._client: httpx.AsyncClient | None = None
 
+    def _request_timeout(self) -> float | httpx.Timeout:
+        # Issue #992: when the stall budget is enabled, keep the total
+        # deadline on connect/write/pool and cap only the per-read wait —
+        # for non-streaming calls every byte (headers then body) arrives
+        # from the stalled socket, so read timeout is the first-byte guard.
+        first_byte = _llm_first_byte_seconds()
+        # getattr: partially initialized instances (tests build clients via
+        # __new__) may not carry the __init__ deadline; fall back to env.
+        timeout = getattr(self, "timeout", None) or _llm_deadline_seconds()
+        if first_byte <= 0:
+            return timeout
+        return httpx.Timeout(
+            timeout,
+            read=first_byte,
+            write=timeout,
+            connect=timeout,
+            pool=timeout,
+        )
+
     @property
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -302,7 +343,9 @@ class FusionMLXClient:
         policy = _llm_retry_config()
         for attempt in range(policy.attempts):
             try:
-                resp = await self.client.post("/chat/completions", json=payload)
+                resp = await self.client.post(
+                    "/chat/completions", json=payload, timeout=self._request_timeout()
+                )
                 resp.raise_for_status()
                 break
             except Exception as e:
@@ -461,7 +504,9 @@ class FusionMLXClient:
         policy = _llm_retry_config()
         for attempt in range(policy.attempts):
             try:
-                stream_cm = self.client.stream("POST", "/chat/completions", json=payload)
+                stream_cm = self.client.stream(
+    "POST", "/chat/completions", json=payload, timeout=self._request_timeout()
+)
                 response = await stream_cm.__aenter__()
                 response.raise_for_status()
                 break
