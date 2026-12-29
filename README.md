@@ -36,6 +36,12 @@ Run, build, and orchestrate AI agents entirely on your Mac — no cloud, no API 
 
 ---
 
+## Adaptive research RPC
+
+`research.adaptive` accepts a `question` and optional integer `max_steps` (default 10, minimum 4, capped at 20). Each run uses transient history, reserves steps for assessment and synthesis, and returns `status: "error"` on generation failure. Steps count completed turns, not transport retries. Research requires an explicit `finish_reason: "stop"` and, for streaming, a separate `[DONE]` event terminated by a blank line. The client expects one `data:` line per event and verifies the immediate HTTP peer, not the peer's upstream connection. A usage-only frame may follow the finish reason. Missing or malformed completion evidence fails the run even when KV hints are off. Generated citations are not verified web results.
+
+For a trusted local Fusion gateway with KV branch support, set `FUSION_RESEARCH_KV_BRANCH=1` in the daemon environment. Each run requests a separate opaque eviction hint. Synthesis ends the hint without a separate generation. Cancellation or failure can leave it until engine expiry. Only the default HTTP loopback transport is eligible; the hint does not pin routing or guarantee a cache hit. Unset the variable to stop requesting hints. Ordinary chat does not opt in.
+
 ## Quick Start
 
 ### Prerequisites
