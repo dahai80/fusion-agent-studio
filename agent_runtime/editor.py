@@ -332,8 +332,7 @@ class EditorAgent:
 
         chapters = skeleton["chapters"]
         tasks = [
-            self._author_single_chapter(skeleton, ch, budgets, dossier_data)
-            for ch in chapters
+            self._author_single_chapter(skeleton, ch, budgets, dossier_data) for ch in chapters
         ]
         chapter_results = await asyncio.gather(*tasks)
 
@@ -411,7 +410,19 @@ class EditorAgent:
             patched_slides,
             patch_cit_sources,
         )
-        ops = PATCH_OPS_ADAPTER.validate_python(raw_ops).root
+        ops = []
+        dropped_invalid = 0
+        for raw_op in raw_ops:
+            try:
+                ops.extend(PATCH_OPS_ADAPTER.validate_python([raw_op]).root)
+            except ValidationError:
+                dropped_invalid += 1
+        if dropped_invalid:
+            logger.warning(
+                "editor generate_slide_patches job=%s dropped %d invalid ops",
+                job_id,
+                dropped_invalid,
+            )
         safe_ops = self._filter_blast_radius(ops, dirty_set)
         dropped = len(ops) - len(safe_ops)
         if dropped:
@@ -432,7 +443,7 @@ class EditorAgent:
         async with self._sem:
             sliced_dossier = self._slice_dossier_for_chapter(dossier, chapter)
             user_prompt = (
-                f"Author the slides for Chapter `{chapter['chapter_id']}` (\"{chapter['chapter_title']}\").\n\n"
+                f'Author the slides for Chapter `{chapter["chapter_id"]}` ("{chapter["chapter_title"]}").\n\n'
                 f"### Deck Context\n- deck_title: {skeleton['meta']['title']}\n"
                 f"- language: {skeleton['meta']['language']}\n"
                 f"- theme_id: {skeleton['theme']['theme_id']}\n\n"
@@ -460,7 +471,7 @@ class EditorAgent:
                     f"{user_prompt}\n\n"
                     "### PREVIOUS ATTEMPT REJECTED\n"
                     f"Validation errors:\n{first_error}\n\n"
-                    "Regenerate the complete corrected `{\"slides\": [...]}` JSON. "
+                    'Regenerate the complete corrected `{"slides": [...]}` JSON. '
                     "Fix every listed error (required fields, layout enum, slide_id pattern, body schema)."
                 )
                 logger.warning(
@@ -477,9 +488,7 @@ class EditorAgent:
                 tokens += repair_tokens
                 slides = self._repair_slide_layouts(raw.get("slides", []), chapter)
                 self._normalize_slide_titles(slides, chapter)
-                self._normalize_citation_labels(
-                    slides, sliced_dossier.get("citations", [])
-                )
+                self._normalize_citation_labels(slides, sliced_dossier.get("citations", []))
                 slides = SLIDE_LIST_ADAPTER.validate_python(slides)
             return slides, tokens
 
@@ -503,15 +512,11 @@ class EditorAgent:
                     cit["url"] = src["url"]
                 fixed += 1
         if fixed:
-            logging.getLogger(__name__).info(
-                "editor citation label backfill: fixed=%d", fixed
-            )
+            logging.getLogger(__name__).info("editor citation label backfill: fixed=%d", fixed)
         return fixed
 
     @staticmethod
-    def _repair_slide_layouts(
-        raw_slides: list[Any], chapter: dict[str, Any]
-    ) -> list[Any]:
+    def _repair_slide_layouts(raw_slides: list[Any], chapter: dict[str, Any]) -> list[Any]:
         # Small models drop the required `layout` field on some slides; restore
         # it from the locked chapter plan (by slide_id) instead of failing the
         # whole role run with MODEL_OUTPUT_INVALID.
@@ -535,9 +540,7 @@ class EditorAgent:
         return raw_slides
 
     @staticmethod
-    def _normalize_slide_titles(
-        slides: list[Any], chapter: dict[str, Any] | None = None
-    ) -> int:
+    def _normalize_slide_titles(slides: list[Any], chapter: dict[str, Any] | None = None) -> int:
         # office-api DeckAST requires a non-empty slide title (min_length=1);
         # small models occasionally emit "" and a single empty title 422s the
         # whole compile. Backfill deterministically: takeaway -> first usable
@@ -607,7 +610,9 @@ class EditorAgent:
         )
 
     @staticmethod
-    def _slice_dossier_for_chapter(dossier: dict[str, Any], chapter: dict[str, Any]) -> dict[str, Any]:
+    def _slice_dossier_for_chapter(
+        dossier: dict[str, Any], chapter: dict[str, Any]
+    ) -> dict[str, Any]:
         needed_secs = {
             sid for sl in chapter.get("slides", []) for sid in sl.get("source_section_ids", [])
         }
@@ -615,11 +620,13 @@ class EditorAgent:
             rid for sl in chapter.get("slides", []) for rid in sl.get("required_ref_ids", [])
         }
         sections = [
-            s for i, s in enumerate(dossier.get("sections", []))
+            s
+            for i, s in enumerate(dossier.get("sections", []))
             if not needed_secs or s.get("section_id", f"sec_{i}") in needed_secs
         ]
         citations = [
-            c for c in dossier.get("citations", [])
+            c
+            for c in dossier.get("citations", [])
             if not needed_refs or c.get("ref_id") in needed_refs
         ]
         return {"sections": sections, "citations": citations}
@@ -634,7 +641,9 @@ class EditorAgent:
         meta = {
             "title": str(meta.get("title") or prompt or "Untitled Deck")[:120],
             "subtitle": str(meta.get("subtitle") or "")[:240],
-            "language": meta.get("language") if meta.get("language") in ("zh-CN", "en-US") else "en-US",
+            "language": meta.get("language")
+            if meta.get("language") in ("zh-CN", "en-US")
+            else "en-US",
         }
         theme = skeleton.get("theme") if isinstance(skeleton.get("theme"), dict) else {}
         theme = {
@@ -646,7 +655,9 @@ class EditorAgent:
         raw_chapters = skeleton.get("chapters")
         chapters = list(raw_chapters) if isinstance(raw_chapters, list) else []
         if not isinstance(raw_chapters, list) and raw_chapters is not None:
-            logger.warning("skeleton chapters not a list (%s); dropped", type(raw_chapters).__name__)
+            logger.warning(
+                "skeleton chapters not a list (%s); dropped", type(raw_chapters).__name__
+            )
         return {"meta": meta, "theme": theme, "chapters": chapters}
 
     @staticmethod
