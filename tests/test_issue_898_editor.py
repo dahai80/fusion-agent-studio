@@ -289,6 +289,51 @@ async def test_generate_slide_patches_filters_rogue():
     assert tokens == 100
 
 
+async def test_generate_slide_patches_salvages_valid_ops_from_malformed_output():
+    # cn run_642d55bb856b (2026-12-30): the patcher LLM returned malformed ops
+    # (unknown fields, missing payloads); PATCH_OPS_ADAPTER.validate_python on
+    # the whole list raised ValidationError with 17 errors and crashed the
+    # patch role, failing the entire deck run. Valid ops must be salvaged and
+    # invalid ones dropped with a warning.
+    current_ast = {
+        "meta": {"language": "zh-CN"},
+        "slides": [
+            {"slide_id": "a_x", "layout": "cover"},
+            {"slide_id": "b_x", "layout": "card_grid", "body": {"kind": "card_grid"}},
+        ],
+    }
+    patch_resp = {
+        "operations": [
+            {"op": "set_body", "slide_id": "b_x", "body": {"kind": "card_grid"}},
+            {"op": "replace_slide"},
+            {
+                "op": "replace_slide",
+                "slide_id": "b_x",
+                "slide": {
+                    "slide_id": "b_x",
+                    "layout": "card_grid",
+                    "body": {"kind": "card_grid"},
+                    "citations": [],
+                },
+            },
+        ]
+    }
+    agent = _agent([patch_resp])
+    ops, tokens = await agent.generate_slide_patches(
+        job_id="j3",
+        schema={"layout_budgets": {}},
+        current_ast=current_ast,
+        dirty_slide_ids=["b_x"],
+        diagnostics=[{"slide_id": "b_x", "code": "E_FONT_BELOW_FLOOR"}],
+        visual_defects={"b_x": ["text_truncated"]},
+        l1_instructions={},
+        verified_citations=[],
+    )
+    assert len(ops) == 1
+    assert ops[0]["slide_id"] == "b_x"
+    assert tokens == 100
+
+
 def test_patch_ops_adapter_validates_all_four():
     from agent_runtime.editor import PATCH_OPS_ADAPTER
 
@@ -296,12 +341,22 @@ def test_patch_ops_adapter_validates_all_four():
         {
             "op": "replace_slide",
             "slide_id": "b_x",
-            "slide": {"slide_id": "b_x", "layout": "card_grid", "body": {"kind": "card_grid"}, "citations": []},
+            "slide": {
+                "slide_id": "b_x",
+                "layout": "card_grid",
+                "body": {"kind": "card_grid"},
+                "citations": [],
+            },
         },
         {
             "op": "insert_after",
             "target_slide_id": "b_x",
-            "slide": {"slide_id": "b_x_p2", "layout": "timeline", "body": {"kind": "timeline"}, "citations": []},
+            "slide": {
+                "slide_id": "b_x_p2",
+                "layout": "timeline",
+                "body": {"kind": "timeline"},
+                "citations": [],
+            },
         },
         {"op": "delete_slide", "slide_id": "x_x"},
         {"op": "reorder_slides", "slide_ids": ["a", "b"]},
@@ -324,7 +379,11 @@ async def test_author_chapter_repairs_from_validation_error_feedback():
         "theme": {"theme_id": "exec_light", "aspect_ratio": "16:9"},
         "chapters": [_ch("c1", [_plan_slide("s01_a", "card_grid")])],
     }
-    bad_resp = {"slides": [{"layout": "card_grid", "kicker": "k", "title": "t", "body": {"kind": "card_grid"}}]}
+    bad_resp = {
+        "slides": [
+            {"layout": "card_grid", "kicker": "k", "title": "t", "body": {"kind": "card_grid"}}
+        ]
+    }
     good_resp = {
         "slides": [
             {
@@ -338,7 +397,9 @@ async def test_author_chapter_repairs_from_validation_error_feedback():
         ]
     }
     agent = _agent([skeleton, bad_resp, good_resp])
-    deck, tokens = await agent.plan_ast_chunked("j935", "topic", {"layout_budgets": {}}, {"sections": [], "citations": []})
+    deck, tokens = await agent.plan_ast_chunked(
+        "j935", "topic", {"layout_budgets": {}}, {"sections": [], "citations": []}
+    )
     assert len(deck["slides"]) == 1
     assert tokens == 300
     repair_call = agent._llm.calls[-1]
@@ -353,12 +414,18 @@ async def test_author_chapter_repair_exhaustion_still_fails():
         "theme": {"theme_id": "exec_light", "aspect_ratio": "16:9"},
         "chapters": [_ch("c1", [_plan_slide("s01_a", "card_grid")])],
     }
-    bad_resp = {"slides": [{"layout": "card_grid", "kicker": "k", "title": "t", "body": {"kind": "card_grid"}}]}
+    bad_resp = {
+        "slides": [
+            {"layout": "card_grid", "kicker": "k", "title": "t", "body": {"kind": "card_grid"}}
+        ]
+    }
     agent = _agent([skeleton, bad_resp, bad_resp])
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        await agent.plan_ast_chunked("j935b", "topic", {"layout_budgets": {}}, {"sections": [], "citations": []})
+        await agent.plan_ast_chunked(
+            "j935b", "topic", {"layout_budgets": {}}, {"sections": [], "citations": []}
+        )
     assert len(agent._llm.calls) == 3
 
 
@@ -375,7 +442,11 @@ async def test_author_chapter_backfills_citation_labels_from_dossier():
     dossier = {
         "sections": [{"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x"}],
         "citations": [
-            {"ref_id": "R1", "label": "vLLM adoption survey", "url": "https://arxiv.org/abs/2401.1"},
+            {
+                "ref_id": "R1",
+                "label": "vLLM adoption survey",
+                "url": "https://arxiv.org/abs/2401.1",
+            },
             {"ref_id": "R2", "label": "Bing corpus"},
         ],
     }
@@ -431,7 +502,9 @@ def test_normalize_citation_labels_skips_preserved_fields():
 
 def test_skeleton_user_prompt_includes_compact_dossier():
     dossier = {
-        "sections": [{"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x" * 500}],
+        "sections": [
+            {"section_id": "sec_papers", "facet": "papers", "title": "t", "content": "x" * 500}
+        ],
         "citations": [{"ref_id": "R1", "label": "L1"}],
     }
     text = EditorAgent._build_skeleton_user_prompt("topic", {}, dossier)
@@ -445,8 +518,18 @@ def test_normalize_slide_titles_backfills_from_takeaway_and_body():
 
     slides = [
         {"slide_id": "s1", "title": "", "takeaway": "推理成本下降 10x", "body": {}},
-        {"slide_id": "s2", "title": "  ", "takeaway": "", "body": {"cards": [{"heading": "并行采样", "points": ["x"]}]}},
-        {"slide_id": "s3", "title": "", "takeaway": "", "body": {"framing_question": "为何本地部署？"}},
+        {
+            "slide_id": "s2",
+            "title": "  ",
+            "takeaway": "",
+            "body": {"cards": [{"heading": "并行采样", "points": ["x"]}]},
+        },
+        {
+            "slide_id": "s3",
+            "title": "",
+            "takeaway": "",
+            "body": {"framing_question": "为何本地部署？"},
+        },
         {"slide_id": "s4", "title": "", "takeaway": "", "body": {}},
     ]
     fixed = EditorAgent._normalize_slide_titles(slides, {"chapter_title": "差距结论"})
