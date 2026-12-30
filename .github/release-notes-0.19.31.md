@@ -1,3 +1,5 @@
+PATCH RELEASE NOTE — v0.19.31 wheel exists on PyPI (published before #995 landed); v0.19.32 is the tagged release.
+
 # v0.19.31
 
 Patch release: an opt-in per-read stall budget keeps a fully-stalled LLM upstream from consuming the caller's entire outer wait.

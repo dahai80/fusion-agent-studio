@@ -22,6 +22,11 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+## 0.19.32 (2026-12-30)
+
+- fix(editor): #995 salvage valid operations when the patcher LLM returns malformed output — each patch op is validated individually; valid ops are salvaged, invalid ones are dropped with a warning instead of a whole-list `ValidationError` crashing the patch role and failing the deck run (`FAILED_SAFE`). An empty salvage result still returns cleanly so orchestrator fallbacks stay in control. / 补丁角色坏输出按条目挽救，不再整单崩溃。
+- fix(llm): #992 first-byte stall budget rides in this tagged release (published to PyPI as 0.19.31 before #995 landed on main; 0.19.32 is the tagged release).
+
 ## 0.19.31 (2026-12-30)
 
 - fix(llm): #992 `FusionMLXClient` gains an opt-in per-read stall budget via `FUSION_LLM_FIRST_BYTE_S` — when set (> 0), each read wait is capped at that budget while the total deadline stays on connect/write/pool, so a fully-stalled upstream (accepts connection, sends nothing) no longer consumes the caller's entire outer wait and the #649 retry ladder can actually land inside it. Default (unset/0/invalid) keeps the single-deadline behavior. Applies to both `chat()` and `chat_stream()`. Documented contract: the outer caller wait must exceed `FUSION_LLM_DEADLINE_S × attempts`; streaming-native transport remains future work. / 可选首字节超时预算，卡死上游不再吃满外层等待。
