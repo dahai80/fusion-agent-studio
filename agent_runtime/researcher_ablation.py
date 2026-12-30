@@ -270,14 +270,19 @@ def _doc_id_for_url(case: MultiHopCase, url: str) -> str:
 
 
 def _baseline_queries(question: str) -> list[str]:
-    return ResearcherAgent._build_initial_queries(question)
+    # ablation must stay deterministic (reproducible measurement) — use the
+    # deterministic fallback path, not the model-driven derivation. English
+    # facet queries only, preserving the pinned 8-call search budget
+    # (4 queries × academic+web legs) the ablation contract compares against.
+    en, _zh = ResearcherAgent._fallback_queries(question)
+    return en
 
 
 async def _retrieve_baseline(case: MultiHopCase) -> RetrievalTrace:
     search = FixtureSearch(case)
     queries = _baseline_queries(case.question)
     agent = ResearcherAgent(search_tool=search, llm=PoolAnswerer())
-    raw_hits = await agent._gather_search_hits(queries)
+    raw_hits = await agent._gather_search_hits(queries, queries)
     pool = agent._lock_source_pool(raw_hits, {}, start_index=1)
     return RetrievalTrace(
         queries=tuple(queries),
@@ -298,7 +303,7 @@ async def _retrieve_treatment(case: MultiHopCase) -> RetrievalTrace:
     seed_hits = [hit for batch in seed_batches for hit in batch]
     queries = deterministic_subquestions(case.question, seed_hits, limit=4)
     agent = ResearcherAgent(search_tool=search, llm=PoolAnswerer())
-    placeholder_queries = ResearcherAgent._build_initial_queries(case.question)
+    placeholder_queries = _baseline_queries(case.question)
     for query in placeholder_queries[len(queries) :]:
         await asyncio.gather(
             search.search_academic(query, max_results=4),

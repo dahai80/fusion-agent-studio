@@ -212,8 +212,9 @@ class ResearcherAgent:
         existing_registry = self._job_registries.setdefault(job_id, {})
         next_idx = len(existing_registry) + 1
 
-        queries = gap_queries if is_gap_mode else self._build_initial_queries(prompt)
-        raw_hits = await self._gather_search_hits(queries)
+        queries = gap_queries if is_gap_mode else await self._build_initial_queries(prompt)
+        en_queries, zh_queries = queries if isinstance(queries, tuple) else (queries, queries)
+        raw_hits = await self._gather_search_hits(en_queries, zh_queries)
         new_pool = self._lock_source_pool(raw_hits, existing_registry, start_index=next_idx)
         logger.info(
             "research job=%s pool locked: raw_hits=%d new=%d total=%d",
@@ -343,19 +344,80 @@ class ResearcherAgent:
         return clean_dossier, tokens
 
     @staticmethod
-    def _build_initial_queries(prompt: str) -> list[str]:
-        base = prompt.strip()
-        return [
-            f"{base} seminal papers survey arXiv",
-            f"{base} benchmarks empirical evaluation metrics",
-            f"{base} production engineering best practices architecture",
-            f"{base} failure modes risks safety limitations",
-        ]
+    def _fallback_queries(prompt: str) -> tuple[list[str], list[str]]:
+        # Deterministic degradation when the model derivation call fails:
+        # latin runs are the topical tokens; CJK runs stay for the web leg.
+        # Never the raw prompt — a full sentence is not a search query.
+        latin = " ".join(dict.fromkeys(re.findall(r"[A-Za-z]{3,}", prompt))).strip()
+        cjk_runs = re.findall(r"[\u4e00-\u9fff]{2,}", prompt)
+        zh_base = " ".join(cjk_runs[:3]) if cjk_runs else latin
+        en_base = latin or zh_base
+        # issue #898 contract holds on the fallback path too: four facets.
+        en_queries = [
+            f"{en_base} seminal papers survey",
+            f"{en_base} benchmarks empirical evaluation",
+            f"{en_base} production engineering best practices",
+            f"{en_base} failure modes risks limitations",
+        ] if en_base else []
+        zh_queries = [f"{zh_base} 产业 现状", f"{zh_base} 竞争 格局"] if zh_base else en_queries
+        return en_queries, zh_queries
 
-    async def _gather_search_hits(self, queries: list[str]) -> list[RawSearchHit]:
+    async def _build_initial_queries(self, prompt: str) -> tuple[list[str], list[str]]:
+        # Issue #996: the raw user prompt is not a search query — sending a
+        # full Chinese sentence to arXiv `all:` matching returns arbitrary
+        # noise. Derive clean topical queries with one model call; academic
+        # sources are queried in English, web sources in the prompt's own
+        # language. Deterministic fallback keeps the pipeline alive when the
+        # derivation call fails.
+        system = (
+            "You prepare web/academic search queries for a research pipeline. "
+            "Extract the research topic from the user's request and produce clean topical queries. "
+            "academic sources (arXiv) are queried in English; web sources in the request's own language. "
+            "Never include instruction phrases or artifact wording in the queries. "
+            'Reply with EXACTLY ONE JSON object: {"topic_en":"...","topic_zh":"...",'
+            '"queries_en":["...","...","..."],"queries_zh":["...","..."]}. No fences, no prose.'
+        )
+        schema = {
+            "type": "object",
+            "properties": {
+                "topic_en": {"type": "string"},
+                "topic_zh": {"type": "string"},
+                "queries_en": {"type": "array", "items": {"type": "string"}},
+                "queries_zh": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["queries_en", "queries_zh"],
+        }
+        try:
+            verdict, _ = await self._llm.generate_json(
+                system_prompt=system,
+                user_prompt=prompt[:1500],
+                json_schema=schema,
+                temperature=0,
+            )
+            en = [str(q).strip() for q in (verdict.get("queries_en") or []) if str(q).strip()][:4]
+            zh = [str(q).strip() for q in (verdict.get("queries_zh") or []) if str(q).strip()][:4]
+            if not en and not zh:
+                raise ValueError("empty query derivation")
+            # issue #898 contract: the academic leg must cover the four
+            # dossier facets — keep that deterministic by anchoring the
+            # facet suffixes on the derived topical base.
+            base = (en or zh)[0]
+            en_facet_queries = [
+                f"{base} seminal papers survey",
+                f"{base} benchmarks empirical evaluation",
+                f"{base} production engineering best practices",
+                f"{base} failure modes risks limitations",
+            ]
+            return en_facet_queries, (zh or en)
+        except Exception as exc:
+            logger.warning("research job topic derivation failed, deterministic fallback: %s", exc)
+            return self._fallback_queries(prompt)
+
+    async def _gather_search_hits(self, en_queries: list[str], zh_queries: list[str]) -> list[RawSearchHit]:
         tasks = []
-        for q in queries:
+        for q in en_queries:
             tasks.append(self._search.search_academic(q, max_results=8))
+        for q in zh_queries:
             tasks.append(self._search.search_web(q, max_results=6))
         batches = await asyncio.gather(*tasks, return_exceptions=True)
 
