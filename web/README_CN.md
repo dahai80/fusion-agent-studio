@@ -64,9 +64,11 @@ bun run preview      # 在 11460 托管 dist/
 
 ## 模块 key 与 gateway 接线
 
-daemon 在所有受保护路由上接受静态 key `FUSION_AGENT_STUDIO_API_KEY`
+daemon 在普通 Studio 路由上接受静态模块密钥 `FUSION_AGENT_STUDIO_API_KEY`
 （`x-api-key` 头或 `Authorization: Bearer`；SSE 因 `EventSource` 无法设头，
-另接受 `?api_key=` 查询参数）。
+另接受 `?api_key=` 查询参数）。API 密钥管理需要单独签发且具备
+`apikey:manage` 权限的运维密钥。请在独立 Studio 中使用，不要将其配置为
+网关的共享模块密钥。
 
 `start.sh` 首次启动生成 `~/.fusion-agent-studio/web_module_key`
 （`fk-mod-` 前缀，0600 权限）并导出为 `FUSION_AGENT_STUDIO_API_KEY`，

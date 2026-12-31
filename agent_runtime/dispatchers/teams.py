@@ -321,9 +321,7 @@ class TeamsDispatcher(SubDispatcher):
                     ),
                 }
             res = await handler(params)
-            errored = isinstance(res, dict) and (
-                res.get("status") == "error" or res.get("error")
-            )
+            errored = isinstance(res, dict) and (res.get("status") == "error" or res.get("error"))
             if not errored:
                 team = str(params.get("team", "") or "")
                 if not team and isinstance(params.get("definition"), dict):
@@ -806,11 +804,13 @@ class TeamsDispatcher(SubDispatcher):
                 ),
                 "diff": diff,
             }
+        # Managed runs must not publish prompts or task details to the generic lifecycle feed.
+        managed = "managed_execution" in metadata
         team_rt = TeamRuntime(
             definition,
-            runner=self._kernel_runner(),
+            runner=None if managed else self._kernel_runner(),
             bus=getattr(self._daemon._get_runtime(), "lifecycle_bus", None)
-            if hasattr(self._daemon, "_get_runtime")
+            if not managed and hasattr(self._daemon, "_get_runtime")
             else None,
             state_dir=str(params.get("state_dir", "") or "")
             or teams_state_root() + "/" + definition.name,
@@ -875,14 +875,15 @@ class TeamsDispatcher(SubDispatcher):
             return orch["runner"]
         return None
 
-    def _agent_fn(self):
+    def _agent_fn(self, *, managed: bool = False):
         rt = self._daemon._get_runtime() if hasattr(self._daemon, "_get_runtime") else None
         orch = (getattr(rt, "kernel", None) or {}).get("orchestrator")
-        if isinstance(orch, dict) and orch.get("agent_fn") is not None:
-            return orch["agent_fn"]
+        bridge = "managed_agent_fn" if managed else "agent_fn"
+        if isinstance(orch, dict) and orch.get(bridge) is not None:
+            return orch[bridge]
         from ..kernel_wiring import make_studio_agent_fn
 
-        return make_studio_agent_fn(rt)
+        return make_studio_agent_fn(rt, managed=managed)
 
     # ---------- task board ----------
 
@@ -910,8 +911,10 @@ class TeamsDispatcher(SubDispatcher):
     async def _handle_transition(self, params: dict) -> dict:
         try:
             team_rt = self._require_team(params)
+            task_id = str(params.get("task_id", "") or "")
+            self._require_generic_task(team_rt, task_id)
             team_rt.transition_task(
-                str(params.get("task_id", "") or ""),
+                task_id,
                 str(params.get("to", "") or params.get("status", "") or ""),
                 blocked_by=params.get("blocked_by"),
             )
@@ -922,10 +925,9 @@ class TeamsDispatcher(SubDispatcher):
     async def _handle_claim_task(self, params: dict) -> dict:
         try:
             team_rt = self._require_team(params)
-            won = team_rt.claim_task(
-                str(params.get("task_id", "") or ""),
-                str(params.get("member", "") or ""),
-            )
+            task_id = str(params.get("task_id", "") or "")
+            self._require_generic_task(team_rt, task_id)
+            won = team_rt.claim_task(task_id, str(params.get("member", "") or ""))
         except Exception as e:
             return self._error(e)
         return {"status": "ok", "won": won}
@@ -970,6 +972,10 @@ class TeamsDispatcher(SubDispatcher):
 
         try:
             team_rt = self._require_team(params)
+            if "managed_execution" in (team_rt.definition.metadata or {}):
+                raise ValueError(
+                    "managed teams accept member dispatch only through team.execution.v1"
+                )
             # Issue #888: deterministic preconditions run BEFORE the member
             # ever sees the prompt — "is the quiet window open" is a port
             # probe, not a model judgment. A failed precondition defers the
@@ -1475,6 +1481,7 @@ class TeamsDispatcher(SubDispatcher):
                 "steer_cap": self.STEER_CAP_PER_RUN,
             }
             for tid, t in team_rt._tasks.items()
+            if not (params.get("_web_projection") and "team_execution" in (t.metadata or {}))
         }
         # #726 (C3-enable): the kernel TeamRuntime has no per-member presence
         # state (members are configuration; execution is per run_member), so
@@ -1713,6 +1720,8 @@ class TeamsDispatcher(SubDispatcher):
 
         try:
             team_rt = self._require_team(params)
+            if "managed_execution" in (team_rt.definition.metadata or {}):
+                raise ValueError("managed teams cannot start an autonomous lead")
             entry = self._lead_entry(team_rt.definition.name)
             if entry is not None and entry.get("task") is not None and not entry["task"].done():
                 # Issue #864: a lead wedged on an in-flight member dispatch (or
@@ -1905,13 +1914,20 @@ class TeamsDispatcher(SubDispatcher):
             raise ValueError(f"no run attempt {attempt} for task {task_id}")
         return SessionEventLog.load(path)
 
+    @staticmethod
+    def _require_generic_task(team_rt, task_id: str):
+        task = team_rt.task(task_id)
+        if "team_execution" in (task.metadata or {}):
+            raise ValueError("managed tasks require team.execution.v1")
+        return task
+
     async def _handle_runs_list(self, params: dict) -> dict:
         import os
 
         try:
             team_rt = self._require_team(params)
             task_id = str(params.get("task_id", "") or "")
-            team_rt.task(task_id)
+            self._require_generic_task(team_rt, task_id)
             runs_dir = os.path.join(self._runs_dir(team_rt), task_id)
             attempts = []
             if os.path.isdir(runs_dir):
@@ -1958,7 +1974,7 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             task_id = str(params.get("task_id", "") or "")
-            team_rt.task(task_id)
+            self._require_generic_task(team_rt, task_id)
             attempt = int(params.get("attempt", 0) or 0)
             if attempt <= 0:
                 raise ValueError("attempt required (positive integer)")
@@ -1993,7 +2009,7 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             task_id = str(params.get("task_id", "") or "")
-            team_rt.task(task_id)
+            self._require_generic_task(team_rt, task_id)
             import os
 
             runs_dir = os.path.join(self._runs_dir(team_rt), task_id)
@@ -2063,7 +2079,7 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             task_id = str(params.get("task_id", "") or "")
-            task = team_rt.task(task_id)
+            task = self._require_generic_task(team_rt, task_id)
             content = str(params.get("content", "") or "")
             if not content.strip():
                 raise ValueError("content required (non-empty supplement body)")
@@ -2150,7 +2166,7 @@ class TeamsDispatcher(SubDispatcher):
         try:
             team_rt = self._require_team(params)
             task_id = str(params.get("task_id", "") or "")
-            team_rt.task(task_id)
+            self._require_generic_task(team_rt, task_id)
             rule = dict(params.get("rule") or {})
             for key in ("kind", "at", "every", "on_timeout", "expires_at", "on_event"):
                 if key in params and key not in rule:
