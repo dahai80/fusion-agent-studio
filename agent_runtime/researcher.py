@@ -412,13 +412,15 @@ class ResearcherAgent:
     ) -> list[RawSearchHit]:
         # Issue #1003: Bing serves a degraded CJK SERP to non-browser clients —
         # Chinese-only web queries return dictionary/corporate garbage while
-        # English queries return real results. Run the web leg with the
-        # English topical queries as well as the Chinese ones, bounded so the
-        # fan-out stays predictable (zh first: those pages do rank sometimes).
+        # English queries return real results. Interleave Chinese and English
+        # topical queries in the web leg instead of Chinese-only. The web leg
+        # keeps its original size (len(zh_queries)), so the total search budget
+        # from issue #913 (academic + web) is unchanged.
         tasks = []
         for q in en_queries:
             tasks.append(self._search.search_academic(q, max_results=8))
-        web_queries = list(zh_queries) + list(en_queries)[: max(0, 8 - len(zh_queries))]
+        interleaved = [q for pair in zip(zh_queries, en_queries) for q in pair]
+        web_queries = interleaved[: len(zh_queries)]
         for q in web_queries:
             tasks.append(self._search.search_web(q, max_results=6))
         batches = await asyncio.gather(*tasks, return_exceptions=True)
