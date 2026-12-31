@@ -117,7 +117,9 @@ jobs:
   proof:
     needs: changes
     runs-on: macos-15
-    timeout-minutes: 15
+    # macos-15 hosted pool sometimes provisions runners 20+ minutes late;
+    # the old 15m wall budget killed the job before the first step ran
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
@@ -256,7 +258,9 @@ jobs:
     # No job-level skip: required "e2e" check name must be reported on every
     # PR, including docs-only ones. Content steps gate instead.
     runs-on: macos-15
-    timeout-minutes: 25
+    # macos-15 hosted pool sometimes provisions runners 20+ minutes late;
+    # the old 25m wall budget killed the job before the first step ran
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
 
