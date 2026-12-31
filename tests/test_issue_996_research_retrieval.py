@@ -11,7 +11,6 @@ Contract:
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 
@@ -22,7 +21,6 @@ import pytest
 from agent_runtime.researcher import ResearcherAgent
 from agent_runtime.role_adapters import McpRetrievalSearch
 from agent_runtime.role_http import _build_research_search
-
 
 PROMPT = "帮我洞察华为昇腾（Huawei Ascend），输出一份pptx格式的洞察报告"
 
