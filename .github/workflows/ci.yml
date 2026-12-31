@@ -51,10 +51,8 @@ jobs:
 
   test:
     needs: changes
-    # #673 follow-up: no job-level skip — docs-only PRs must still report the
-    # required "test (N)" check names, so the matrix legs always run and the
-    # content steps no-op when Python paths are untouched.
-    runs-on: macos-15
+    # #673, #1006: always report test (N), but only queue real tests on macOS.
+    runs-on: ${{ needs.changes.outputs.python == 'true' && 'macos-15' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -87,7 +85,18 @@ jobs:
       # scripts are the `proof` job.
       - name: Sharded unit tests
         if: needs.changes.outputs.python == 'true'
-        run: pytest $(ls tests/test_*.py | awk -v s=${{ matrix.shard }} 'NR % 3 == s') -q --timeout=120
+        shell: bash
+        run: |
+          files=(tests/test_*.py)
+          selected=()
+          for i in "${!files[@]}"; do
+            if (( (i + 1) % 3 == ${{ matrix.shard }} )); then
+              selected+=("${files[i]}")
+            fi
+          done
+          printf 'Unit test shard %s: %d files\n' '${{ matrix.shard }}' "${#selected[@]}"
+          (( ${#selected[@]} > 0 ))
+          pytest "${selected[@]}" -q --timeout=120
 
   coverage:
     # #670: authoritative coverage gate — nightly, full suite, --cov-fail-under.
@@ -116,7 +125,7 @@ jobs:
   # reconcile, publish idempotency. M1 exit gate.
   proof:
     needs: changes
-    runs-on: macos-15
+    runs-on: ${{ needs.changes.outputs.python == 'true' && 'macos-15' || 'ubuntu-latest' }}
     # macos-15 hosted pool sometimes provisions runners 20+ minutes late;
     # the old 15m wall budget killed the job before the first step ran
     timeout-minutes: 45
@@ -257,7 +266,7 @@ jobs:
     needs: changes
     # No job-level skip: required "e2e" check name must be reported on every
     # PR, including docs-only ones. Content steps gate instead.
-    runs-on: macos-15
+    runs-on: ${{ (needs.changes.outputs.python == 'true' || needs.changes.outputs.web == 'true') && 'macos-15' || 'ubuntu-latest' }}
     # macos-15 hosted pool sometimes provisions runners 20+ minutes late;
     # the old 25m wall budget killed the job before the first step ran
     timeout-minutes: 50
@@ -327,7 +336,7 @@ jobs:
 
   mutation:
     needs: changes
-    runs-on: macos-15
+    runs-on: ${{ needs.changes.outputs.python == 'true' && 'macos-15' || 'ubuntu-latest' }}
     # 40m: the #973 role_orchestrator pilot exceeded the 25m cap on shared
     # runners; a timed-out job blocks merge because branch protection still
     # lists `mutation` as a required context even though this job is
