@@ -271,26 +271,31 @@ class TestToolChoicePassthrough:
 
 class TestParallelToolCalls:
     @pytest.mark.asyncio
-    async def test_parallel_faster_than_serial(self):
-        # 3 sleep tools, each 0.3s. Parallel < 0.7s; serial would be 0.9s.
+    async def test_parallel_tools_all_enter_before_any_finishes(self):
+        tags = ("a", "b", "c")
+        entered = set()
+        all_entered = asyncio.Event()
+
+        class RendezvousTool(SleepTool):
+            async def execute(self, tag="", **kwargs):
+                entered.add(tag)
+                if entered == set(tags):
+                    all_entered.set()
+                await all_entered.wait()
+                return f"finished:{tag}"
+
         resp = _llm_response(
-            tool_calls=[
-                _tc("sleep", {"seconds": 0.3, "tag": "a"}),
-                _tc("sleep", {"seconds": 0.3, "tag": "b"}),
-                _tc("sleep", {"seconds": 0.3, "tag": "c"}),
-            ]
+            tool_calls=[{**_tc("sleep", {"tag": tag}), "id": f"call_{tag}"} for tag in tags]
         )
         rt, _ = _make_runtime([resp, _llm_response(content="done")])
-        g = _graph(parallel=True, loop=True)
-        start = time.monotonic()
-        events = await _collect(rt, g, "run")
-        elapsed = time.monotonic() - start
+        tools = ToolRegistry()
+        tools.register(RendezvousTool())
+        rt.tools = tools
+        # Only a deadlock guard: a serial dispatcher would park on the first call.
+        async with asyncio.timeout(5):
+            events = await _collect(rt, _graph(parallel=True, loop=True), "run")
         results = [e.content for e in events if e.type == AgentEventType.TOOL_RESULT]
-        assert "slept:a" in results
-        assert "slept:b" in results
-        assert "slept:c" in results
-        # Parallel: 3x0.3 gather ~0.3s, allow generous bound for test CI jitter.
-        assert elapsed < 0.7, f"parallel took {elapsed:.2f}s, expected < 0.7s"
+        assert results == ["finished:a", "finished:b", "finished:c"]
 
     @pytest.mark.asyncio
     async def test_serial_when_parallel_off(self):

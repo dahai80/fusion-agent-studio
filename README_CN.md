@@ -354,6 +354,16 @@ python my_agent.py
 - ✅ **命中技能自动暴露给 LLM** — runtime 注册两个新工具（`tools/skill_tools.py`）：`skill_search`（触发匹配 + 规则注册，返回 name/description/triggers/allowed-tools/command）与 `skill_invoke`（经既有渐进披露 store 渲染技能 prompt）。
 - 测试：`tests/test_issue_498_skill_md_compat.py`（24 项）— 触发形态解析矩阵、关键词/路径匹配、插件目录发现、角色域强制（允许→allow、未允许→ask、角色不匹配、面工具、幂等）、LLM 工具、runtime 接线、`skills.match` RPC。
 
+### 受管团队执行 API — #1000
+
+`POST /v1/team-executions` 接收 `team.execution.v1`、结构化 SpawnBrief、团队和成员以及幂等键。保存执行 ID 和状态地址；响应丢失时用 `GET /v1/team-executions/by-key?team=...&idempotency_key=...` 查询原执行。分别查询状态与 `/result`，用 `POST /cancel` 请求取消。结果未知时必须核对原执行，不要提交新请求。缺少 `detail` 时才使用旧字段 `description`；两者不同则拒绝请求。
+
+通过受信任的 Studio 团队配置注册 `metadata.managed_execution`：配置 `organization_id`、`workspace_id`、`project_id` 及以 API 密钥 ID 为索引的 `grants`，可选配置 `artifact_refs` 与 `requires_independent_review`。每项授权列出可访问的 `members` 和 `operations`（`submit`、`query`、`result`、`cancel`、`review`）；密钥还需要 `team:execute:<organization_id>` 权限。独立评审需要另一凭证，并绑定不同的 `reviewer` 成员。向 `/v1/team-executions/{execution_id}/review` 提交 `{"verdict":"approved"}` 或 `{"verdict":"needs_fix"}`。原通用 Web RPC 仍禁止团队写操作。
+
+通用子代理 RPC 不会列出受管工作进程，也不能读取其记录、等待或恢复其执行；通用团队回放接口不能读取受管任务的执行记录。请使用受管执行 API 查询状态和结果、取消及评审。
+
+Web `apikey.*` RPC 需要单独签发且具备 `apikey:manage` 权限的 Studio 运维密钥。网关注入的模块密钥不是运维凭证。可在独立部署的 Studio API Keys 页面使用运维密钥。在 daemon 所在主机上，`fusion-agent apikeys recover --name <name> --permissions apikey:manage` 通过校验对端用户身份的本地 socket 签发运维密钥。
+
 ### 确认策略层级 — #499
 - ✅ **图级确认策略** — `AgentGraph.confirmation_policy` 在安全审批流之上叠加 OpenHands 对齐的确认层级：`{"tier": "always"|"never"|"risk", "risk_threshold": 0.5, "tool_overrides": {"file_write": "never"}}`。默认 `None` 保持遗留行为 — 仅由安全网关决定审批。按次执行暂存进 `ctx.metadata`（并发安全，与 plan_mode 同法），在唯一审批收口读取。
 - ✅ **确定性风险评分，绝不 LLM 判定** — `agent_runtime/confirmation_policy.py` 按固定分带为每个受控动作打分：0.9 破坏性命令模式（`rm -rf`、`drop table`、`git push --force` 等）、0.6 参数含网络出访、0.3 写类工具、0.0 只读。`ConfirmRisk` 在 `risk_threshold` 及以上确认、以下自动放行；`AlwaysConfirm` 全确认；`NeverConfirm` 自动放行待审批裁决。per-tool `tool_overrides` 优先于图层级。

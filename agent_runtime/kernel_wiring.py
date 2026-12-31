@@ -347,17 +347,21 @@ def attach_kernel_checkpointer(runtime) -> KernelCheckpointer | None:
 # ---------------- 5. orchestrator ----------------
 
 
-def make_studio_agent_fn(runtime):
-    # Bridge a kernel SubagentSpec to a real studio subagent run. Shared by
-    # the kernel orchestrator (#701) and the teams dispatcher (#707).
+def make_studio_agent_fn(runtime, *, managed: bool = False):
+    # Only the managed HTTP adapter selects the isolated worker path.
     from .subagent import SubAgentRunner as StudioSubAgentRunner
     from .subagent import SubAgentSpec as StudioSubAgentSpec
 
     async def agent_fn(spec, session) -> str:
-        runner = getattr(runtime, "subagent_runner", None)
-        if runner is None:
+        if managed:
+            if getattr(runtime, "llm_gateway", None) is None:
+                raise RuntimeError("Managed Studio worker gateway is unavailable")
             runner = StudioSubAgentRunner(runtime)
-            runtime.subagent_runner = runner
+        else:
+            runner = getattr(runtime, "subagent_runner", None)
+            if runner is None:
+                runner = StudioSubAgentRunner(runtime)
+                runtime.subagent_runner = runner
         sspec = StudioSubAgentSpec(
             name=spec.name,
             task=spec.prompt,
@@ -368,13 +372,17 @@ def make_studio_agent_fn(runtime):
             # Issue #862: member compaction window rides the spec so long
             # member runs compact accumulated tool results instead of
             # re-sending the full history on every turn. 0 = no compaction.
-            auto_compact_window=int(getattr(spec, "auto_compact_window", 0) or 0),            # Kernel-carried routing hints: explicit model override and the
+            auto_compact_window=int(getattr(spec, "auto_compact_window", 0) or 0),
+            # Kernel-carried routing hints: explicit model override and the
             # privacy constraint (biz pipeline). Empty metadata keys = no
             # hint; _resolve_model/_enforce_privacy own the decision.
             model=str((spec.metadata or {}).get("model", "") or ""),
             privacy=str((spec.metadata or {}).get("privacy", "") or ""),
         )
-        report = await runner.run(sspec)
+        if managed:
+            report = await runner.run_managed(sspec, spec.metadata["team_execution"]["execution_id"])
+        else:
+            report = await runner.run(sspec)
         # Issue #826/#878: charge the harness session BEFORE any early raise so
         # SubagentResult.tokens_spent (and every budget cap keyed on it, plus
         # the teams.spend ledger) reflects real token spend on every exit path.
@@ -428,7 +436,13 @@ def build_kernel_orchestrator(runtime) -> dict:
     pool = BackgroundPool(runner)
     team = ParallelTeam(runner)
     logger.info("kernel orchestrator wired: subagent_runner+background_pool+parallel_team")
-    return {"runner": runner, "pool": pool, "team": team, "agent_fn": make_studio_agent_fn(runtime)}
+    return {
+        "runner": runner,
+        "pool": pool,
+        "team": team,
+        "agent_fn": make_studio_agent_fn(runtime),
+        "managed_agent_fn": make_studio_agent_fn(runtime, managed=True),
+    }
 
 
 # ---------------- entry point ----------------
