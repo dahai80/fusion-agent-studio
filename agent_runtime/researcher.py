@@ -402,6 +402,11 @@ class ResearcherAgent:
                 f"{base} production engineering best practices",
                 f"{base} failure modes risks limitations",
             ]
+            logger.info(
+                "research query derivation: en=%s zh=%s",
+                en_facet_queries,
+                zh or en,
+            )
             return en_facet_queries, (zh or en)
         except Exception as exc:
             logger.warning("research job topic derivation failed, deterministic fallback: %s", exc)
