@@ -274,7 +274,7 @@ def _baseline_queries(question: str) -> list[str]:
     # deterministic fallback path, not the model-driven derivation. English
     # facet queries only, preserving the pinned 8-call search budget
     # (4 queries × academic+web legs) the ablation contract compares against.
-    en, _zh = ResearcherAgent._fallback_queries(question)
+    en, _zh, _topic_en = ResearcherAgent._fallback_queries(question)
     return en
 
 

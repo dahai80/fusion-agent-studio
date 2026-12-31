@@ -69,7 +69,7 @@ def _agent(response=None):
 @pytest.mark.asyncio
 async def test_initial_queries_cover_four_facets():
     agent, _, _ = _agent()
-    qs_en, _ = await agent._build_initial_queries("self-improving LLM")
+    qs_en, _, _ = await agent._build_initial_queries("self-improving LLM")
     qs = qs_en
     assert len(qs) == 4
     joined = " ".join(qs)

@@ -209,7 +209,11 @@ class ResearcherAgent:
         next_idx = len(existing_registry) + 1
 
         queries = gap_queries if is_gap_mode else await self._build_initial_queries(prompt)
-        en_queries, zh_queries = queries if isinstance(queries, tuple) else (queries, queries)
+        if is_gap_mode:
+            en_queries, zh_queries = queries, queries
+            topic_en = ""
+        else:
+            en_queries, zh_queries, topic_en = queries
         raw_hits = await self._gather_search_hits(en_queries, zh_queries)
         new_pool = self._lock_source_pool(raw_hits, existing_registry, start_index=next_idx)
         logger.info(
@@ -224,7 +228,13 @@ class ResearcherAgent:
 
         if not new_pool and not existing_registry:
             logger.warning("research job=%s: empty source pool; returning degraded dossier", job_id)
-            return {"topic": prompt, "sections": [], "citations": [], "degraded": True}, 0
+            return {
+                "topic": prompt,
+                "topic_en": "",
+                "sections": [],
+                "citations": [],
+                "degraded": True,
+            }, 0
 
         if not is_gap_mode:
             user_prompt = self._render_full_user_prompt(prompt, language, new_pool)
@@ -252,7 +262,7 @@ class ResearcherAgent:
                 temperature=0.1,
             )
 
-        clean_dossier = self._reconcile_dossier(raw_dossier, combined_pool)
+        clean_dossier = self._reconcile_dossier(raw_dossier, combined_pool, topic_en=topic_en)
 
         # Zero-citation repair: small models sometimes synthesize sections
         # without any [R*] inline refs, so _reconcile_dossier strips every
@@ -312,7 +322,7 @@ class ResearcherAgent:
                 temperature=0.1,
             )
             tokens += repair_tokens
-            clean_dossier = self._reconcile_dossier(raw_dossier, combined_pool)
+            clean_dossier = self._reconcile_dossier(raw_dossier, combined_pool, topic_en=topic_en)
 
         for s in new_pool:
             existing_registry[s.ref_id] = s
@@ -334,7 +344,7 @@ class ResearcherAgent:
         return clean_dossier, tokens
 
     @staticmethod
-    def _fallback_queries(prompt: str) -> tuple[list[str], list[str]]:
+    def _fallback_queries(prompt: str) -> tuple[list[str], list[str], str]:
         # Deterministic degradation when the model derivation call fails:
         # latin runs are the topical tokens; CJK runs stay for the web leg.
         # Never the raw prompt — a full sentence is not a search query.
@@ -354,9 +364,9 @@ class ResearcherAgent:
             else []
         )
         zh_queries = [f"{zh_base} 产业 现状", f"{zh_base} 竞争 格局"] if zh_base else en_queries
-        return en_queries, zh_queries
+        return en_queries, zh_queries, en_base
 
-    async def _build_initial_queries(self, prompt: str) -> tuple[list[str], list[str]]:
+    async def _build_initial_queries(self, prompt: str) -> tuple[list[str], list[str], str]:
         # Issue #996: the raw user prompt is not a search query — sending a
         # full Chinese sentence to arXiv `all:` matching returns arbitrary
         # noise. Derive clean topical queries with one model call; academic
@@ -402,12 +412,16 @@ class ResearcherAgent:
                 f"{base} production engineering best practices",
                 f"{base} failure modes risks limitations",
             ]
+            # cowork#973: the derived topic (not the first facet query) is
+            # what the downstream topical gate needs as extra Latin terms.
+            topic_en = str(verdict.get("topic_en") or "").strip() or base
             logger.info(
-                "research query derivation: en=%s zh=%s",
+                "research query derivation: en=%s zh=%s topic_en=%s",
                 en_facet_queries,
                 zh or en,
+                topic_en,
             )
-            return en_facet_queries, (zh or en)
+            return en_facet_queries, (zh or en), topic_en
         except Exception as exc:
             logger.warning("research job topic derivation failed, deterministic fallback: %s", exc)
             return self._fallback_queries(prompt)
@@ -481,6 +495,7 @@ class ResearcherAgent:
     def _reconcile_dossier(
         raw_dossier: dict[str, Any],
         verified_pool: dict[str, LockedSource],
+        topic_en: str = "",
     ) -> dict[str, Any]:
         used_valid_refs: list[str] = []
         clean_sections: list[dict[str, Any]] = []
@@ -545,6 +560,10 @@ class ResearcherAgent:
 
         return {
             "topic": raw_dossier.get("topic", ""),
+            # issue cowork#973: derived English topical base — the cowork
+            # topical gate uses its Latin words so an English evidence corpus
+            # can pass for a Chinese prompt.
+            "topic_en": topic_en,
             "sections": clean_sections,
             "citations": canonical_citations,
         }
