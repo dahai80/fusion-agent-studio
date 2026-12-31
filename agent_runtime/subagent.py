@@ -524,9 +524,11 @@ class SubAgentRunner:
         return graph
 
     def _build_sub_context(
-        self, spec: SubAgentSpec, parent_ctx: AgentContext | None
+        self, spec: SubAgentSpec, parent_ctx: AgentContext | None, execution_id: str = ""
     ) -> AgentContext:
-        if parent_ctx is not None:
+        if execution_id:
+            session_id = execution_id
+        elif parent_ctx is not None:
             session_id = f"{parent_ctx.session_id}:sub:{spec.name}"
         else:
             session_id = f"sub:{spec.name}"
@@ -692,12 +694,28 @@ class SubAgentRunner:
                 logger.warning("worker delivery channel failed name=%s: %s", spec.name, e)
         return report
 
+    async def run_managed(self, spec: SubAgentSpec, execution_id: str) -> SubAgentReport:
+        if not execution_id:
+            raise ValueError("Managed subagent requires a Studio execution ID")
+        # The managed receipt owns the result. Do not register a resumable
+        # transcript, roster entry, generic hooks, or worker delivery artifact.
+        started = time.monotonic()
+        report = await self._run_inner(
+            spec, None, self._resolve_model(spec), execution_id=execution_id
+        )
+        report.agent_id = execution_id
+        report.duration_ms = int((time.monotonic() - started) * 1000)
+        logger.info("managed subagent returned id=%s ok=%s", execution_id, report.ok)
+        return report
+
     async def _run_inner(
         self,
         spec: SubAgentSpec,
         parent_ctx: AgentContext | None,
         model: str,
         seed_messages: list[dict] | None = None,
+        *,
+        execution_id: str = "",
     ) -> SubAgentReport:
         from .runtime import AgentRuntime
 
@@ -730,7 +748,7 @@ class SubAgentRunner:
                 ),
                 team=spec.team,
             )
-        sub_ctx = self._build_sub_context(spec, parent_ctx)
+        sub_ctx = self._build_sub_context(spec, parent_ctx, execution_id)
         # Issue #866: bounded tool-result ingress for member runs — one huge
         # terminal result re-sent every turn was the dominant token burn
         # (21k avg prompt/call over an 80-turn benchmark run).
@@ -753,6 +771,7 @@ class SubAgentRunner:
             # node ran and reported "Max iterations exceeded" as a failure.
             max_iterations=max(1, spec.max_turns) + 2,
             safety_gateway=getattr(self.parent_runtime, "safety_gateway", None),
+            record_session=not execution_id,
         )
         # #389: explicit depth semantics — one subagent level only. Nested
         # SubAgentRunner calls hit the MAX_SUBAGENT_DEPTH guard above; the

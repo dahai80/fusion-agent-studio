@@ -68,9 +68,11 @@ All ports are registered in `architecture/port-registry.yaml` and validated by
 
 ## Module key + gateway wiring
 
-The daemon accepts the static key `FUSION_AGENT_STUDIO_API_KEY` on every
-protected route (header `x-api-key` or `Authorization: Bearer`; SSE also accepts
-`?api_key=` since `EventSource` cannot set headers).
+The daemon accepts the static module key `FUSION_AGENT_STUDIO_API_KEY` for
+ordinary Studio routes (header `x-api-key` or `Authorization: Bearer`; SSE also
+accepts `?api_key=` since `EventSource` cannot set headers). API key management
+requires a separate operator key with `apikey:manage`; use it in standalone
+Studio, not as the gateway's shared module key.
 
 `start.sh` on first start generates `~/.fusion-agent-studio/web_module_key`
 (`fk-mod-` prefix, mode 0600) and exports it as `FUSION_AGENT_STUDIO_API_KEY`,
