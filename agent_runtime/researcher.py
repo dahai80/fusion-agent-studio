@@ -144,13 +144,9 @@ RESEARCH_DOSSIER_SCHEMA: dict[str, Any] = {
 
 
 class SearchToolPort(Protocol):
-    async def search_academic(
-        self, query: str, max_results: int = 5
-    ) -> list[RawSearchHit]: ...
+    async def search_academic(self, query: str, max_results: int = 5) -> list[RawSearchHit]: ...
 
-    async def search_web(
-        self, query: str, max_results: int = 5
-    ) -> list[RawSearchHit]: ...
+    async def search_web(self, query: str, max_results: int = 5) -> list[RawSearchHit]: ...
 
 
 class LlmClientPort(Protocol):
@@ -227,9 +223,7 @@ class ResearcherAgent:
         combined_pool = {**existing_registry, **{s.ref_id: s for s in new_pool}}
 
         if not new_pool and not existing_registry:
-            logger.warning(
-                "research job=%s: empty source pool; returning degraded dossier", job_id
-            )
+            logger.warning("research job=%s: empty source pool; returning degraded dossier", job_id)
             return {"topic": prompt, "sections": [], "citations": [], "degraded": True}, 0
 
         if not is_gap_mode:
@@ -275,11 +269,7 @@ class ResearcherAgent:
         # them into the cumulative dossier before the gate sees them), so the
         # floor check applies to full mode only; gap mode repairs zero citations.
         floor = 1 if is_gap_mode else self._min_citations
-        if (
-            citation_count < floor
-            and combined_pool
-            and clean_dossier.get("sections")
-        ):
+        if citation_count < floor and combined_pool and clean_dossier.get("sections"):
             pool_dump = json.dumps(
                 [s.model_dump() for s in combined_pool.values()], ensure_ascii=False
             )
@@ -353,12 +343,16 @@ class ResearcherAgent:
         zh_base = " ".join(cjk_runs[:3]) if cjk_runs else latin
         en_base = latin or zh_base
         # issue #898 contract holds on the fallback path too: four facets.
-        en_queries = [
-            f"{en_base} seminal papers survey",
-            f"{en_base} benchmarks empirical evaluation",
-            f"{en_base} production engineering best practices",
-            f"{en_base} failure modes risks limitations",
-        ] if en_base else []
+        en_queries = (
+            [
+                f"{en_base} seminal papers survey",
+                f"{en_base} benchmarks empirical evaluation",
+                f"{en_base} production engineering best practices",
+                f"{en_base} failure modes risks limitations",
+            ]
+            if en_base
+            else []
+        )
         zh_queries = [f"{zh_base} 产业 现状", f"{zh_base} 竞争 格局"] if zh_base else en_queries
         return en_queries, zh_queries
 
@@ -408,16 +402,31 @@ class ResearcherAgent:
                 f"{base} production engineering best practices",
                 f"{base} failure modes risks limitations",
             ]
+            logger.info(
+                "research query derivation: en=%s zh=%s",
+                en_facet_queries,
+                zh or en,
+            )
             return en_facet_queries, (zh or en)
         except Exception as exc:
             logger.warning("research job topic derivation failed, deterministic fallback: %s", exc)
             return self._fallback_queries(prompt)
 
-    async def _gather_search_hits(self, en_queries: list[str], zh_queries: list[str]) -> list[RawSearchHit]:
+    async def _gather_search_hits(
+        self, en_queries: list[str], zh_queries: list[str]
+    ) -> list[RawSearchHit]:
+        # Issue #1003: Bing serves a degraded CJK SERP to non-browser clients —
+        # Chinese-only web queries return dictionary/corporate garbage while
+        # English queries return real results. Interleave Chinese and English
+        # topical queries in the web leg instead of Chinese-only. The web leg
+        # keeps its original size (len(zh_queries)), so the total search budget
+        # from issue #913 (academic + web) is unchanged.
         tasks = []
         for q in en_queries:
             tasks.append(self._search.search_academic(q, max_results=8))
-        for q in zh_queries:
+        interleaved = [q for pair in zip(zh_queries, en_queries) for q in pair]
+        web_queries = interleaved[: len(zh_queries)]
+        for q in web_queries:
             tasks.append(self._search.search_web(q, max_results=6))
         batches = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -540,9 +549,7 @@ class ResearcherAgent:
             "citations": canonical_citations,
         }
 
-    def _render_full_user_prompt(
-        self, prompt: str, language: str, pool: list[LockedSource]
-    ) -> str:
+    def _render_full_user_prompt(self, prompt: str, language: str, pool: list[LockedSource]) -> str:
         return (
             "Synthesize a grounded ResearchDossier for the following deck request.\n\n"
             f"### Request & Gate Targets\n"
@@ -569,8 +576,7 @@ class ResearcherAgent:
         next_ref_index: int,
     ) -> str:
         existing_cits = [
-            {"ref_id": s.ref_id, "label": s.label, "url": s.url}
-            for s in existing_registry.values()
+            {"ref_id": s.ref_id, "label": s.label, "url": s.url} for s in existing_registry.values()
         ]
         return (
             "Close the following `GATE_RESEARCH` gaps incrementally.\n\n"

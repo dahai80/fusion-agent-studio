@@ -884,6 +884,8 @@ fusion-agent-studio/
 
 ## Development
 
+CI runs Python tests, proof scripts and mutation checks on macOS for Python changes. E2E also runs on macOS for web changes. When these checks have no applicable tests, they report under their existing names on Ubuntu without waiting for a macOS runner.
+
 ```bash
 # Install dev dependencies
 pip install -e ".[test]"

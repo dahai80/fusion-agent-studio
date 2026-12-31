@@ -120,3 +120,19 @@ def test_community_tenant_is_placeholder_yields_both_mode(monkeypatch):
     search = _build_research_search({"tenant_id": "community"})
     assert isinstance(search, McpRetrievalSearch)
     assert search._mode == "both"
+
+
+@pytest.mark.asyncio
+async def test_web_leg_gets_english_queries_too(monkeypatch):
+    # Bing serves a degraded CJK SERP to non-browser clients — Chinese queries
+    # return dictionary garbage while English queries return real Ascend pages
+    # (issue #1003). The web leg must run the English topical queries as well
+    # as the Chinese ones, and stay bounded.
+    llm = _TopicLlm()
+    search = _RecordingSearch()
+    agent = _agent(llm, search)
+    await agent.run_researcher("job-1003", PROMPT)
+    assert search.web, "web leg ran"
+    assert any(q.isascii() for q in search.web), f"web leg missing English queries: {search.web}"
+    assert any(not q.isascii() for q in search.web), f"web leg lost Chinese queries: {search.web}"
+    assert len(search.web) <= 8, f"web leg unbounded: {len(search.web)}"

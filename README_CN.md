@@ -691,6 +691,8 @@ fusion-agent-studio/
 
 ## 开发
 
+Python 变更仍在 macOS 上运行单元测试、证明脚本和变异测试。Python 或 Web 变更仍在 macOS 上运行端到端测试。没有适用测试时，这些检查由 Ubuntu 按原名称报告，不再排队等待 macOS 执行器。
+
 ```bash
 # 安装开发依赖
 pip install -e ".[test]"
