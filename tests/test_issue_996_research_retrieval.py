@@ -53,7 +53,10 @@ class _TopicLlm:
         self.payload = payload or {
             "topic_en": "Huawei Ascend NPU",
             "topic_zh": "华为昇腾",
-            "queries_en": ["Huawei Ascend NPU architecture CANN", "Ascend 910 benchmark performance"],
+            "queries_en": [
+                "Huawei Ascend NPU architecture CANN",
+                "Ascend 910 benchmark performance",
+            ],
             "queries_zh": ["华为昇腾 产业 洞察", "华为 昇腾 芯片 生态"],
         }
         self.fail = fail
@@ -93,7 +96,9 @@ async def test_initial_queries_derived_by_model_and_split_by_leg():
     assert llm.calls, "topic derivation call missing"
     assert search.academic and all(q.isascii() for q in search.academic), search.academic
     assert search.web and any("\\u534e\\u4e3a" in q or "华为" in q for q in search.web), search.web
-    assert all(PROMPT != q for q in search.academic + search.web), "raw prompt must not be the query"
+    assert all(PROMPT != q for q in search.academic + search.web), (
+        "raw prompt must not be the query"
+    )
 
 
 @pytest.mark.asyncio
@@ -104,3 +109,14 @@ async def test_query_derivation_falls_back_deterministic_when_llm_fails():
     dossier, _ = await agent.run_researcher("job-996b", PROMPT)
     assert search.academic and all(q.isascii() for q in search.academic)
     assert any("huawei" in q.lower() or "ascend" in q.lower() for q in search.academic)
+
+
+def test_community_tenant_is_placeholder_yields_both_mode(monkeypatch):
+    # Site registrations join fusion-identity's public "community" tenant
+    # (registration_default_tenant). Like "default", it is attribution, not an
+    # enterprise privacy scope — private-only fencing starves the researcher
+    # on an empty private corpus (issue #1001).
+    monkeypatch.setenv("FUSION_RETRIEVAL_MCP_URL", "http://127.0.0.1:11438/mcp")
+    search = _build_research_search({"tenant_id": "community"})
+    assert isinstance(search, McpRetrievalSearch)
+    assert search._mode == "both"
