@@ -22,6 +22,10 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 ## Unreleased
 
+## 0.19.33 (2027-01-01)
+
+- #1011: Gate maintenance uploads on reviewed trees and CI; verify PyPI before refreshing Homebrew. / 维护版先验证代码和 CI，再发布并核验公式。
+
 ## 0.19.32 (2026-12-30)
 
 - fix(editor): #995 salvage valid operations when the patcher LLM returns malformed output — each patch op is validated individually; valid ops are salvaged, invalid ones are dropped with a warning instead of a whole-list `ValidationError` crashing the patch role and failing the deck run (`FAILED_SAFE`). An empty salvage result still returns cleanly so orchestrator fallbacks stay in control. / 补丁角色坏输出按条目挽救，不再整单崩溃。

@@ -703,6 +703,10 @@ python -c "from tools.plugin_manager import PluginManager; from tools.registry i
 
 ---
 
+## 维护版发布
+
+按[维护版流程](packaging/homebrew/README.md#maintenance-releases)在主干 PR 锁定完整文件树，维护 PR 和合并提交分别跑 CI。手动运行只构建。发布后核对 PyPI 实物、平台归档和公式更新 PR，全部通过才算分发完成。
+
 ## 许可证
 
 Apache License 2.0

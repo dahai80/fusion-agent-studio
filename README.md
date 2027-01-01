@@ -907,7 +907,7 @@ cd web && bun install && bun run dev
 
 ## Release & PyPI Publishing
 
-Patch releases ride the release-PR flow (bump → PR → CI green → squash merge → tag → GitHub release). Publishing to PyPI is automatic: `.github/workflows/publish.yml` fires on `release: published`, builds the sdist/wheel, sanity-installs the wheel, and uploads via PyPI trusted publishing (OIDC, no stored token; `environment: pypi`).
+Follow the [maintenance release procedure](packaging/homebrew/README.md#maintenance-releases). A protected main PR pins the exact tree before maintenance CI. Only a published GitHub release can request a PyPI upload. Manual runs build only. Distribution is incomplete until PyPI, bundles and the follow-up formula PR are verified.
 
 One-time PyPI setup (pending publisher): on pypi.org register project `fusion-agent-studio` with a pending trusted publisher — owner `dahai80`, repo `fusion-agent-studio`, workflow `publish.yml`, environment `pypi`.
 
