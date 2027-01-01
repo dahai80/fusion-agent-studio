@@ -10,6 +10,17 @@ from fusion_contracts import LockedSource, RawSearchHit
 
 logger = logging.getLogger(__name__)
 
+# issue #1013: deliverable-format wording is never the research topic. The
+# derivation model occasionally latches onto it ("输出一个pptx格式报告" ->
+# base "pptx"), which makes every facet query about the file format instead
+# of the subject and fails the downstream topical gate.
+_FORMAT_TOKENS = {"pptx", "ppt", "docx", "doc", "pdf", "xlsx", "xls", "keynote", "slides", "slide", "deck"}
+
+
+def _is_format_only(text: str) -> bool:
+    words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", text or "")}
+    return bool(words) and words <= _FORMAT_TOKENS
+
 INLINE_REF_RE = re.compile(r"\[(R\d+)\]")
 VALID_SOURCE_HINT_RE = re.compile(
     r"(https?://|arxiv\.org|\b\d{4}\.\d{4,5}\b|10\.\d{4,9}/|\b(19|20)\d{2}\b)",
@@ -189,6 +200,7 @@ class ResearcherAgent:
         self._job_registries: dict[str, dict[str, LockedSource]] = {}
         self._job_covered_facets: dict[str, set[str]] = {}
         self._job_section_ids: dict[str, list[str]] = {}
+        self._job_initial_queries: dict[str, tuple[list[str], list[str], str]] = {}
         logger.info(
             "ResearcherAgent init facets=%s min_citations=%d min_quant=%d",
             self._required_facets,
@@ -208,12 +220,18 @@ class ResearcherAgent:
         existing_registry = self._job_registries.setdefault(job_id, {})
         next_idx = len(existing_registry) + 1
 
-        queries = gap_queries if is_gap_mode else await self._build_initial_queries(prompt)
+        # issue #1013: harness gap_queries are dossier-repair instructions for
+        # the LLM prompt, not search queries — sending prose like "off-topic
+        # corpus: ..." to Bing/arXiv returns dictionary/forum noise that fails
+        # the topical gate again. Gap rounds reuse the round-1 topical
+        # derivation, and topic_en is preserved so the cowork topical gate
+        # keeps its extra Latin terms (#973 contract).
         if is_gap_mode:
-            en_queries, zh_queries = queries, queries
-            topic_en = ""
+            stored = self._job_initial_queries.get(job_id)
+            en_queries, zh_queries, topic_en = stored or await self._build_initial_queries(prompt)
         else:
-            en_queries, zh_queries, topic_en = queries
+            en_queries, zh_queries, topic_en = await self._build_initial_queries(prompt)
+        self._job_initial_queries[job_id] = (en_queries, zh_queries, topic_en)
         raw_hits = await self._gather_search_hits(en_queries, zh_queries)
         new_pool = self._lock_source_pool(raw_hits, existing_registry, start_index=next_idx)
         logger.info(
@@ -348,9 +366,17 @@ class ResearcherAgent:
         # Deterministic degradation when the model derivation call fails:
         # latin runs are the topical tokens; CJK runs stay for the web leg.
         # Never the raw prompt — a full sentence is not a search query.
-        latin = " ".join(dict.fromkeys(re.findall(r"[A-Za-z]{3,}", prompt))).strip()
+        # issue #1013: format tokens are deliverable wording, not topical
+        # latin — a "pptx格式报告" prompt must not become the academic base.
+        latin = " ".join(
+            w
+            for w in dict.fromkeys(re.findall(r"[A-Za-z]{3,}", prompt))
+            if w.lower() not in _FORMAT_TOKENS
+        ).strip()
         cjk_runs = re.findall(r"[\u4e00-\u9fff]{2,}", prompt)
-        zh_base = " ".join(cjk_runs[:3]) if cjk_runs else latin
+        # the longest run is the most topic-like ("帮我洞察华为昇腾" beats
+        # "输出一个"/"格式报告")
+        zh_base = max(cjk_runs, key=len) if cjk_runs else latin
         en_base = latin or zh_base
         # issue #898 contract holds on the fallback path too: four facets.
         en_queries = (
@@ -415,6 +441,11 @@ class ResearcherAgent:
             # cowork#973: the derived topic (not the first facet query) is
             # what the downstream topical gate needs as extra Latin terms.
             topic_en = str(verdict.get("topic_en") or "").strip() or base
+            if _is_format_only(base) or _is_format_only(topic_en):
+                # issue #1013: the derivation locked onto deliverable-format
+                # wording ("pptx") instead of the research subject — treat it
+                # as a failed derivation and use the deterministic fallback.
+                raise ValueError(f"derivation locked onto deliverable-format wording: {base!r}")
             logger.info(
                 "research query derivation: en=%s zh=%s topic_en=%s",
                 en_facet_queries,
