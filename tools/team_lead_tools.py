@@ -18,6 +18,15 @@ from .base import BaseTool
 logger = logging.getLogger(__name__)
 
 
+def _generic_team(team_rt) -> bool:
+    if team_rt is None:
+        return False
+    if "managed_execution" in (team_rt.definition.metadata or {}):
+        logger.warning("generic lead tool denied for managed team=%s", team_rt.definition.name)
+        return False
+    return True
+
+
 class TeamBoardTool(BaseTool):
     name = "team_board"
     description = (
@@ -36,8 +45,8 @@ class TeamBoardTool(BaseTool):
     async def execute(self, **kwargs) -> str:
         team = str(kwargs.get("team", "") or "")
         team_rt = (self.registry_provider() or {}).get(team)
-        if team_rt is None:
-            return f"Error: team not registered: {team}"
+        if not _generic_team(team_rt):
+            return f"Error: team unavailable to generic lead tools: {team}"
         d = team_rt.definition
         out = {
             "team": d.name,
@@ -90,8 +99,8 @@ class TeamAssignTool(BaseTool):
     async def execute(self, **kwargs) -> str:
         team = str(kwargs.get("team", "") or "")
         team_rt = (self.registry_provider() or {}).get(team)
-        if team_rt is None:
-            return f"Error: team not registered: {team}"
+        if not _generic_team(team_rt):
+            return f"Error: team unavailable to generic lead tools: {team}"
         try:
             if kwargs.get("task_id") and kwargs.get("to"):
                 blocked_by = kwargs.get("blocked_by") or None
@@ -164,8 +173,8 @@ class TeamDispatchTool(BaseTool):
 
         team = str(kwargs.get("team", "") or "")
         team_rt = (self.registry_provider() or {}).get(team)
-        if team_rt is None:
-            return f"Error: team not registered: {team}"
+        if not _generic_team(team_rt):
+            return f"Error: team unavailable to generic lead tools: {team}"
         try:
             brief, member = validate_member_constraints(
                 team_rt.definition,
@@ -229,8 +238,8 @@ class TeamMessageTool(BaseTool):
     async def execute(self, **kwargs) -> str:
         team = str(kwargs.get("team", "") or "")
         team_rt = (self.registry_provider() or {}).get(team)
-        if team_rt is None:
-            return f"Error: team not registered: {team}"
+        if not _generic_team(team_rt):
+            return f"Error: team unavailable to generic lead tools: {team}"
         sender = str(kwargs.get("from", "") or "")
         body = str(kwargs.get("body", "") or "")
         type_ = str(kwargs.get("type", "") or "text")

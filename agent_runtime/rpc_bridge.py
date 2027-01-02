@@ -327,6 +327,8 @@ _MUTATING_VERBS = frozenset(
         "add",
         "add_skill",
         "delete_skill",
+        "revoke",
+        "rotate",
         "switch_branch",
         "auto_forget",
         "delete_scope",
@@ -358,8 +360,10 @@ def register_rpc_bridge(
     (api_server._get_audit_logger().log_action).
     """
 
-    @app.post("/v1/rpc", dependencies=[Depends(auth_dependency)])
-    async def v1_rpc_bridge(request: Request) -> dict:
+    require_caller = Depends(auth_dependency)
+
+    @app.post("/v1/rpc")
+    async def v1_rpc_bridge(request: Request, caller: dict | None = require_caller) -> dict:
         try:
             body = await request.json()
         except Exception:
@@ -378,6 +382,16 @@ def register_rpc_bridge(
                 ErrorCode.PARAM_FORMAT_ERROR,
                 detail=f"method not allowed: {method}",
             )
+        if method.startswith("apikey."):
+            if not caller or not caller.get("valid"):
+                raise_api_error(ErrorCode.API_KEY_MISSING)
+            permissions = caller.get("permissions")
+            if not isinstance(permissions, list) or "apikey:manage" not in permissions:
+                logger.warning("web rpc rejected non-operator method=%s", method)
+                raise_api_error(
+                    ErrorCode.OPERATION_FORBIDDEN,
+                    detail="API key management requires an operator credential",
+                )
         try:
             result = await rpc(method, params)
         except Exception as e:

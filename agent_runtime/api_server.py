@@ -3362,6 +3362,11 @@ register_role_http(
     lambda: getattr(_daemon, "_gateway", None) if _daemon is not None else None,
 )
 
+# Managed team execution uses mandatory auth and per-operation team grants.
+from agent_runtime.team_execution_http import register_team_execution_http
+
+register_team_execution_http(app, lambda: _daemon, _require_auth)
+
 _CONSOLE_DIR = Path(__file__).resolve().parent.parent / "web" / "console"
 if _CONSOLE_DIR.is_dir():
     from fastapi.staticfiles import StaticFiles
@@ -3379,9 +3384,16 @@ if _CONSOLE_DIR.is_dir():
 # dist mount so the API route wins.
 from agent_runtime.rpc_bridge import register_rpc_bridge
 
+
+async def _web_rpc(method: str, params: dict) -> dict:
+    if method == "teams.status":
+        params = {**params, "_web_projection": True}
+    return await _rpc(method, params)
+
+
 register_rpc_bridge(
     app,
-    _rpc,
+    _web_rpc,
     _require_auth_if_configured,
     audit=lambda **kw: _get_audit_logger().log_action(**kw),
 )

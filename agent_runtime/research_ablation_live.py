@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -54,7 +55,11 @@ class GatewayLLM:
         response = await self._gateway.chat(messages, **kwargs)
         if getattr(response, "finish_reason", "") == "error":
             usage = getattr(response, "usage", {})
-            message = usage.get("error", "Model generation failed") if isinstance(usage, dict) else "Model generation failed"
+            message = (
+                usage.get("error", "Model generation failed")
+                if isinstance(usage, dict)
+                else "Model generation failed"
+            )
             logger.error("ablation live generation failed: %s", message)
             raise RuntimeError(str(message))
         result = _parse_json_object(getattr(response, "content", ""))
@@ -74,7 +79,9 @@ def _parse_json_object(content: Any) -> dict[str, Any]:
     try:
         value = json.loads(text)
     except (json.JSONDecodeError, TypeError) as exc:
-        logger.warning("ablation live model returned malformed JSON: %s content=%r", exc, text[:400])
+        logger.warning(
+            "ablation live model returned malformed JSON: %s content=%r", exc, text[:400]
+        )
         raise ValueError("model output is not valid JSON") from exc
     if not isinstance(value, dict):
         raise ValueError("model output must be a JSON object")
@@ -88,7 +95,9 @@ def _usage_total(usage: Any) -> int:
     if isinstance(total, int) and not isinstance(total, bool):
         return max(0, total)
     values = [usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)]
-    return sum(max(0, value) for value in values if isinstance(value, int) and not isinstance(value, bool))
+    return sum(
+        max(0, value) for value in values if isinstance(value, int) and not isinstance(value, bool)
+    )
 
 
 class _UrllibTransport:
@@ -102,6 +111,18 @@ class _UrllibTransport:
                 url,
                 headers={"User-Agent": "fusion-agent-studio-ablation/1.0"},
             )
+            # issue cowork#971 parity: on the cn network export.arxiv.org is
+            # unreachable by direct connection; an explicit proxy (same env
+            # var the cowork public_sources client honors) restores the
+            # academic leg. Default macOS proxy resolution still applies
+            # when the env var is unset.
+            proxy = os.environ.get("FUSION_RETRIEVAL_PROXY", "").strip()
+            if proxy:
+                opener = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+                )
+                with opener.open(req, timeout=30) as resp:
+                    return resp.read()
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return resp.read()
 
