@@ -5,6 +5,8 @@
 # loop is closed and emits "RuntimeError: Event loop is closed".
 
 import asyncio
+import os
+import subprocess
 
 import pytest
 
@@ -91,15 +93,46 @@ async def test_stream_generator_close_kills_running_process(tracked_procs):
 
 
 @pytest.mark.asyncio
+async def test_stream_close_closes_pipes_and_reaps_group_descendants(tracked_procs):
+    # #1010: the shell spawns a sleeping descendant that inherits the
+    # stdout/stderr pipes. Closing the stream must kill the whole process
+    # group and close the owned pipes while the loop is still live — a
+    # descendant holding a pipe open would block the EOF read below.
+    bridge = FusionCodeBridge(binary_path="/bin/sh")
+    task = CodeTask(prompt="x", timeout=30.0)
+    descendant_marker = f"sleep 3001010{os.getpid()}"
+    bridge._build_command = lambda t: [
+        "/bin/sh", "-c", f"echo start; {descendant_marker}"
+    ]
+
+    agen = bridge.execute_stream(task)
+    await agen.__anext__()
+    await agen.aclose()
+
+    proc = tracked_procs[0]
+    assert await _wait_reaped(proc), "stream close left the shell unreaped"
+    data = await asyncio.wait_for(proc.stdout.read(), timeout=2.0)
+    assert data == b"", "stdout pipe not driven to EOF after stream close"
+    deadline = asyncio.get_event_loop().time() + 5.0
+    while asyncio.get_event_loop().time() < deadline:
+        if subprocess.run(
+            ["pgrep", "-f", descendant_marker], capture_output=True
+        ).returncode != 0:
+            break
+        await asyncio.sleep(0.05)
+    else:
+        pytest.fail("group descendant outlived the stream close")
+
+
+@pytest.mark.asyncio
 async def test_cancel_escalation_reaps_after_kill(tracked_procs, monkeypatch):
     bridge = FusionCodeBridge(binary_path="/bin/sleep")
     task = CodeTask(prompt="30", timeout=30.0)
     bridge._build_command = lambda t: ["/bin/sleep", "30"]
 
-    async def stubborn_terminate():
-        # terminate() has no effect on this fake target because /bin/sleep
-        # actually dies; instead simulate terminate() succeeding but the
-        # process ignoring it by patching terminate to a no-op so the
+    def stubborn_terminate():
+        # Process.terminate() is a synchronous contract; a no-op double
+        # here simulates terminate() succeeding without effect so the
         # escalation path (kill) is exercised.
         pass
 
