@@ -117,6 +117,8 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         memory_engine: "MemoryEngine | None" = None,
         artifact_manager: Any = None,
         telemetry_engine: Any = None,
+        *,
+        record_session: bool = True,
     ):
         self.mlx = mlx_client
         self.tools = tool_registry
@@ -129,6 +131,7 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         self.safety_gateway = safety_gateway
         self.store = store
         self.auto_checkpoint = auto_checkpoint
+        self._record_session = record_session
         self.memory_engine = memory_engine
         self.artifact_manager = artifact_manager
         # C13: structured telemetry engine (span/counter/latency). Instruments
@@ -295,7 +298,9 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
             return set(fn()) if callable(fn) else set()
 
         self.lifecycle_bus = LifecycleBus(
-            jsonl_dir=os.environ.get("FUSION_LIFECYCLE_JSONL_DIR", "") or None
+            jsonl_dir=(os.environ.get("FUSION_LIFECYCLE_JSONL_DIR") or None)
+            if record_session
+            else None
         )
         # #478 + #775: compactor carries the lifecycle bus so kernel-side
         # events (compaction_validated, #131) reach observers; set_compactor
@@ -659,21 +664,23 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
         # #4 AC4 (fusion-harness): durable append-only session event log —
         # one JSONL per session, replayable after crash/restart. Lives on
         # ctx so every node/tool path appends through the same instance.
-        ctx.session_event_log = self._make_session_event_log(ctx, graph)
+        ctx.session_event_log = self._make_session_event_log(ctx, graph) if self._record_session else None
         # N9 #348: thinking channel visibility — run-level override seeds
         # ctx vars; nodes may still opt out via tool_params.thinking=false.
         if show_thinking is not None:
             self._seed_ctx_variables(ctx)
             ctx.variables.set("show_thinking", bool(show_thinking))
         self._ensure_memory_tools()
-        writer = get_trajectory_writer()
-        trace_id = writer.start(
-            session_id=ctx.session_id,
-            graph_id=getattr(graph, "graph_id", ""),
-            graph_name=graph.name,
-            agent_id=getattr(ctx, "agent_id", ""),
-            max_iterations=self.max_iterations,
-        )
+        writer = get_trajectory_writer() if self._record_session else None
+        trace_id = ""
+        if writer is not None:
+            trace_id = writer.start(
+                session_id=ctx.session_id,
+                graph_id=getattr(graph, "graph_id", ""),
+                graph_name=graph.name,
+                agent_id=getattr(ctx, "agent_id", ""),
+                max_iterations=self.max_iterations,
+            )
         logger.debug(
             "trajectory trace=%s session=%s graph=%s stream=%s",
             trace_id,
@@ -743,7 +750,8 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                 if not event.parent_id:
                     event.parent_id = last_event_id
                 last_event_id = event.event_id
-                writer.record_event(ctx.session_id, event.to_dict())
+                if writer is not None:
+                    writer.record_event(ctx.session_id, event.to_dict())
                 if resident is not None:
                     for finding in resident.observe(event):
                         yield AgentEvent(
@@ -773,7 +781,7 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                         "CHECKPOINT",
                         {"node": event.node_id, "content": event.content},
                     )
-                if event.type == AgentEventType.START:
+                if writer is not None and event.type == AgentEventType.START:
                     writer.record_iteration(ctx.session_id, getattr(ctx, "iteration_count", 0))
                 yield event
         except asyncio.CancelledError:
@@ -843,24 +851,23 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                     self._reap_exec_futures(ctx_ref.session_id)
                 except Exception as e:
                     logger.warning("A-1 reap_exec_futures failed: %s", e)
-                writer.record_messages(
-                    ctx_ref.session_id,
-                    [m if isinstance(m, dict) else dict(m) for m in ctx_ref.messages],
-                )
-                usage = ctx_ref.token_usage() if hasattr(ctx_ref, "token_usage") else {}
-                if usage:
-                    writer.record_token_usage(ctx_ref.session_id, usage)
-                # #697: persist hit provenance so eval replay reproduces
-                # identical attribution.
-                hp = getattr(ctx_ref, "hit_provenance", None)
-                if hp:
-                    writer.record_hit_provenance(ctx_ref.session_id, hp)
+                if writer is not None:
+                    writer.record_messages(
+                        ctx_ref.session_id,
+                        [m if isinstance(m, dict) else dict(m) for m in ctx_ref.messages],
+                    )
+                    usage = ctx_ref.token_usage() if hasattr(ctx_ref, "token_usage") else {}
+                    if usage:
+                        writer.record_token_usage(ctx_ref.session_id, usage)
+                    # #697: persist hit provenance so eval replay reproduces attribution.
+                    if hp := getattr(ctx_ref, "hit_provenance", None):
+                        writer.record_hit_provenance(ctx_ref.session_id, hp)
                 # Flywheel trace export (flywheel step 1): one JSONL record per
                 # session, routed by provenance taint. Taint is coarse for now:
                 # any exfil-capable tool ran in the session quarantines the
                 # trace (fail-closed — better over-isolate than train on
                 # tainted data). Opt-out: FUSION_FLYWHEEL_TRACE=off.
-                if os.environ.get("FUSION_FLYWHEEL_TRACE", "1").strip().lower() not in (
+                if writer is not None and os.environ.get("FUSION_FLYWHEEL_TRACE", "1").strip().lower() not in (
                     "0",
                     "off",
                     "false",
@@ -915,7 +922,8 @@ class AgentRuntime(_SafetyApprovalMixin, _CheckpointMixin, _DynamicToolsMixin, _
                             )
                     except Exception as e:
                         logger.warning("flywheel trace emit failed: %s", e)
-                writer.flush(ctx_ref.session_id, status=status)
+                if writer is not None:
+                    writer.flush(ctx_ref.session_id, status=status)
             except (OSError, ValueError, TypeError) as e:
                 logger.warning("trajectory flush failed: %s", e)
             # #4: durable session log — session boundary + fsync-close.

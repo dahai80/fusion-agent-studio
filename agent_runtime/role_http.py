@@ -130,9 +130,16 @@ def _build_research_search(payload: dict[str, Any]) -> Any:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     tenant_id = (payload.get("tenant_id") or "").strip() or None
     attachments = [str(a)[:8000] for a in (payload.get("attachments") or []) if a]
+    # Issue #996: "default" is the placeholder tenant identity issues to
+    # ordinary sessions — attribution, not an enterprise privacy scope. It
+    # must select "both" legs; only a real tenant scope fences private-only.
+    # Issue #1001: "community" is fusion-identity's registration_default_tenant
+    # (the public tenant every self-serve account joins) — same placeholder
+    # semantics, same "both" requirement.
+    tenant_scoped = bool(tenant_id) and tenant_id not in {"default", "community"}
     return McpRetrievalSearch(
         HTTPMCPTransport(mcp_url, headers=headers),
-        mode="private" if tenant_id else "public",
+        mode="private" if tenant_scoped else ("both" if tenant_id else "public"),
         tenant_id=tenant_id,
         attachments=attachments,
     )

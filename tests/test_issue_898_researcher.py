@@ -69,7 +69,8 @@ def _agent(response=None):
 @pytest.mark.asyncio
 async def test_initial_queries_cover_four_facets():
     agent, _, _ = _agent()
-    qs = agent._build_initial_queries("self-improving LLM")
+    qs_en, _, _ = await agent._build_initial_queries("self-improving LLM")
+    qs = qs_en
     assert len(qs) == 4
     joined = " ".join(qs)
     assert "papers" in joined and "benchmarks" in joined
@@ -354,15 +355,15 @@ async def test_zero_citation_repair_regenerates_with_pool_context():
         ],
         "citations": [{"ref_id": "R1", "label": "x", "url": "https://arxiv.org/abs/1"}],
     }
-    llm = _MultiResponseLlm([first, second])
+    llm = _MultiResponseLlm([{"queries_en": ["q en"], "queries_zh": ["q zh"]}, first, second])
     hits = [_hit(i) for i in range(1, 6)]
     agent = ResearcherAgent(search_tool=_FakeSearch(hits), llm=llm)
 
     out, tokens = await agent.run_researcher("job9", "topic")
 
-    assert len(llm.calls) == 2
+    assert len(llm.calls) == 3
     assert tokens == 84
-    repair_prompt = llm.calls[1]["user_prompt"]
+    repair_prompt = llm.calls[2]["user_prompt"]
     assert "PREVIOUS ATTEMPT REJECTED" in repair_prompt
     assert "VERIFIED SOURCE POOL" in repair_prompt
     assert "arxiv.org/abs/2401.00001" in repair_prompt
@@ -386,12 +387,12 @@ async def test_zero_citation_no_repair_when_pool_empty():
         ],
         "citations": [],
     }
-    llm = _MultiResponseLlm([empty_sections])
+    llm = _MultiResponseLlm([{"queries_en": ["q en"], "queries_zh": ["q zh"]}, empty_sections])
     agent = ResearcherAgent(search_tool=_FakeSearch([]), llm=llm)
     out, tokens = await agent.run_researcher("job10", "topic")
     assert out.get("degraded") is True
     assert tokens == 0
-    assert len(llm.calls) == 0
+    assert len(llm.calls) == 1
 
 
 def _cited_response(n, start=1):
@@ -418,15 +419,15 @@ def _cited_response(n, start=1):
 
 @pytest.mark.asyncio
 async def test_under_floor_citations_trigger_repair():
-    llm = _MultiResponseLlm([_cited_response(4), _cited_response(5)])
+    llm = _MultiResponseLlm([{"queries_en": ["q en"], "queries_zh": ["q zh"]}, _cited_response(4), _cited_response(5)])
     hits = [_hit(i) for i in range(1, 8)]
     agent = ResearcherAgent(search_tool=_FakeSearch(hits), llm=llm)
 
     out, tokens = await agent.run_researcher("job11", "topic")
 
-    assert len(llm.calls) == 2
+    assert len(llm.calls) == 3
     assert tokens == 84
-    repair_prompt = llm.calls[1]["user_prompt"]
+    repair_prompt = llm.calls[2]["user_prompt"]
     assert "only 4 valid citations" in repair_prompt
     assert "at least 5 DISTINCT pool entries" in repair_prompt
     assert len(out["citations"]) == 5
@@ -434,11 +435,11 @@ async def test_under_floor_citations_trigger_repair():
 
 @pytest.mark.asyncio
 async def test_repair_cap_required_to_pool_size():
-    llm = _MultiResponseLlm([_cited_response(4), _cited_response(2, start=1)])
+    llm = _MultiResponseLlm([{"queries_en": ["q en"], "queries_zh": ["q zh"]}, _cited_response(4), _cited_response(2, start=1)])
     hits = [_hit(1), _hit(2)]
     agent = ResearcherAgent(search_tool=_FakeSearch(hits), llm=llm)
 
     out, _ = await agent.run_researcher("job12", "topic")
 
-    assert len(llm.calls) == 2
-    assert "at least 2 DISTINCT pool entries" in llm.calls[1]["user_prompt"]
+    assert len(llm.calls) == 3
+    assert "at least 2 DISTINCT pool entries" in llm.calls[2]["user_prompt"]
