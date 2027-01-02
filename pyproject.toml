@@ -26,7 +26,7 @@ dependencies = [
     # decision carried over from the <0.71 ceiling).
     # Order note: the <0.77 ceiling must stay the last clause — the #926
     # pin-compat test parses it with pin.split("<")[1].
-    "fusion-harness>=0.35.0,!=0.72.2,<0.77",
+    "fusion-harness>=0.35.0,!=0.72.2,<0.78",
     # #509: single-point key resolution (config Phase 2.2, fusion-core#31).
     # On PyPI since 0.12.1 (2026-11-17) — plain pip resolution works.
     "fusion-core>=0.8.0",
