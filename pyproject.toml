@@ -26,7 +26,7 @@ dependencies = [
     # decision carried over from the <0.71 ceiling).
     # Order note: the <0.77 ceiling must stay the last clause — the #926
     # pin-compat test parses it with pin.split("<")[1].
-    "fusion-harness>=0.35.0,!=0.72.2,<0.77",
+    "fusion-harness>=0.35.0,!=0.72.2,<0.78",
     # #509: single-point key resolution (config Phase 2.2, fusion-core#31).
     # On PyPI since 0.12.1 (2026-11-17) — plain pip resolution works.
     "fusion-core>=0.8.0",
@@ -43,7 +43,7 @@ dependencies = [
     # #496: ACP client (module `acp`) — external agent CLIs (claude-code-acp).
     # Cap below 1.0: 1.x removed PromptResponse.usage (acp_client token
     # accounting and tests/test_issue_496_acp.py depend on it).
-    "agent-client-protocol>=0.12.1,<1.0.0",
+    "agent-client-protocol>=0.12.1,<2.0.0",
     # #490: process title for long-running entrypoints (fusion_core helper
     # preferred; try/except fallback keeps services starting without it).
     "setproctitle>=1.3.0",
