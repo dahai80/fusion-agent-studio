@@ -24,6 +24,11 @@ English: user-facing changes per version. The full per-issue history lives in br
 
 - #1011: Gate maintenance uploads on reviewed trees and CI; verify PyPI before refreshing Homebrew. / 维护版先验证代码和 CI，再发布并核验公式。
 
+## 0.19.33 (2027-01-02)
+
+- fix(bridge): #1010 stream cleanup now kills the fusion-code child process group (children spawned with `start_new_session=True`, so `killpg` reaches descendants even after the leader exits) and closes the pipe transports before reaping, so cancelled streams no longer leak `sleep` descendants or block `proc.wait()` on undrained pipes. / 取消流式任务时按进程组杀子进程并先关闭管道传输，杜绝后代进程泄漏与 wait 卡死。
+- fix(ci): #1012 gate maintenance uploads on reviewed trees and CI; verify PyPI before refreshing Homebrew. / 维护版先验证代码和 CI，再发布并核验公式。
+
 ## 0.19.32 (2026-12-30)
 
 - fix(editor): #995 salvage valid operations when the patcher LLM returns malformed output — each patch op is validated individually; valid ops are salvaged, invalid ones are dropped with a warning instead of a whole-list `ValidationError` crashing the patch role and failing the deck run (`FAILED_SAFE`). An empty salvage result still returns cleanly so orchestrator fallbacks stay in control. / 补丁角色坏输出按条目挽救，不再整单崩溃。

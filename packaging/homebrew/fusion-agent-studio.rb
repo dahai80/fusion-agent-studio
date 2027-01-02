@@ -1,13 +1,13 @@
 # Fusion-MLX Agent Studio — local agent development platform for Apple Silicon.
-# Generated from PyPI 0.19.32 dependency resolution by gen_formula.py;
+# Generated from PyPI 0.19.33 dependency resolution by gen_formula.py;
 # regenerate on version bumps (see packaging/homebrew/README.md).
 class FusionAgentStudio < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first AI agent orchestration platform (daemon RPC + REST + CLI)"
   homepage "https://github.com/dahai80/fusion-agent-studio"
-  url "https://files.pythonhosted.org/packages/78/64/c646e1265440ccfc2c72e2a5adcbcb944a6b92d6d7bb7a1c1256e546de17/fusion_agent_studio-0.19.32.tar.gz"
-  sha256 "4cedc141ec975276d7a7d4b32e690a1da39c89ec8b98d10950541e451883488f"
+  url "https://files.pythonhosted.org/packages/8f/6b/9de0ad0bc1276ff615a65ed83b2b594039f3f2ff8f11d09854d3f2dd3f9c/fusion_agent_studio-0.19.33.tar.gz"
+  sha256 "12555a91ab48e08bd459bd869aefa0162b3f6d970e064314186e4ed702365f43"
   license "Apache-2.0"
 
   depends_on "python@3.12"
@@ -45,8 +45,8 @@ class FusionAgentStudio < Formula
     sha256 "211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765"
   end
   resource "attrs" do
-    url "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl"
-    sha256 "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+    url "https://files.pythonhosted.org/packages/92/bc/6d77147126e7a81d55e070bd81afc89fdfaf515864afa20c1c63c4b9188b/attrs-26.2.0-py3-none-any.whl"
+    sha256 "8ce5fc34601b12750c76ec11f80e940ae90a292b2f881d7f20a2a5a7a6a5f410"
   end
   resource "certifi" do
     url "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"
@@ -57,16 +57,16 @@ class FusionAgentStudio < Formula
     sha256 "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
   end
   resource "fastapi" do
-    url "https://files.pythonhosted.org/packages/5d/7b/53e361edeed77887a3b663599aada4aaad51d0243483f444a007e617c728/fastapi-0.170.4-py3-none-any.whl"
-    sha256 "6d5cb79937df7b60aebc79b1907a8f17e7785dbd1f54e5607db0ba10238b6a9f"
+    url "https://files.pythonhosted.org/packages/04/da/82074fce093bdd2c73fcc701647c237950ed0cf447edb42feff6f4def3d5/fastapi-0.170.9-py3-none-any.whl"
+    sha256 "b2bf329442b4689cc48d9f9661fb233836406e737cba69be08b014ed57e137ec"
   end
   resource "frozenlist" do
     url "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
     sha256 "0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d"
   end
   resource "fusion-contracts" do
-    url "https://files.pythonhosted.org/packages/ea/c8/9b6a529bf7488f582784d36ed06dd281772ae408786fd7ca58da05c2234e/fusion_contracts-0.1.1-py3-none-any.whl"
-    sha256 "80245bfc33dc96c3264a821ed2082fb179672cf640b117a60f68ee67d7441c06"
+    url "https://files.pythonhosted.org/packages/e0/43/0fd2be9d2fe983c287a8871a9f07ee2dcc9e788a5d57e73556df77eb220f/fusion_contracts-0.1.2-py3-none-any.whl"
+    sha256 "39687f96f61f3e9535ffac3f0bdf1644d9a13547db442f16e9ed6aa0b7344bea"
   end
   resource "fusion-core" do
     url "https://files.pythonhosted.org/packages/e9/6e/53e7225d583efabc317c0099407b9cf88698f0a0779a9124286fdde359f9/fusion_core-0.19.0-py3-none-any.whl"
