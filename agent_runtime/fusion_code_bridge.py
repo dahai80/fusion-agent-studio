@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
@@ -62,27 +63,52 @@ class FusionCodeBridge:
         proc: asyncio.subprocess.Process | None,
         grace: float = 5.0,
     ) -> None:
-        """Kill and reap a child process so its transport __del__ never
-        fires after the event loop has closed (TEST-002)."""
-        if proc is None or proc.returncode is not None:
+        """Kill the child's whole process group, reap it, and close the
+        owned pipes so descendants cannot hold them open and the transport
+        __del__ never fires after the event loop has closed (#1010)."""
+        if proc is None:
             return
+        self._kill_process_group(proc)
+        self._close_pipes(proc)
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=grace)
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "fusion-code child %s did not reap within %.0fs; leaving it "
+                    "to the child watcher",
+                    getattr(proc, "pid", "?"),
+                    grace,
+                )
+            except Exception:
+                logger.debug("fusion-code reap failed", exc_info=True)
+
+    def _kill_process_group(
+        self, proc: asyncio.subprocess.Process
+    ) -> None:
+        # Children are spawned with start_new_session=True, so the child is
+        # its own group leader and pgid == pid for as long as the group
+        # lives — even after the leader exits. killpg therefore also reaps
+        # sleeping descendants that inherited the pipes. Do NOT probe with
+        # getpgid first: once the leader is reaped getpgid raises
+        # ProcessLookupError and orphaned descendants would escape.
         try:
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         except Exception:
-            logger.debug("fusion-code kill failed", exc_info=True)
+            logger.debug("fusion-code killpg failed", exc_info=True)
+
+    def _close_pipes(self, proc: asyncio.subprocess.Process) -> None:
+        # Close the owned pipe transports so wait() can complete: the
+        # asyncio subprocess transport only releases _wait() once every
+        # pipe reports disconnected, and a descendant inheriting the pipe
+        # fds would otherwise block reaping forever (#1010). StreamReader
+        # has no close(); the transport close covers stdout and stderr.
         try:
-            await asyncio.wait_for(proc.wait(), timeout=grace)
-        except asyncio.TimeoutError:
-            logger.warning(
-                "fusion-code child %s did not reap within %.0fs; leaving it "
-                "to the child watcher",
-                getattr(proc, "pid", "?"),
-                grace,
-            )
+            proc._transport.close()
         except Exception:
-            logger.debug("fusion-code reap failed", exc_info=True)
+            logger.debug("fusion-code transport close failed", exc_info=True)
 
     async def execute(self, task: CodeTask) -> CodeResult:
         """Execute a task via fusion-code subprocess."""
@@ -104,6 +130,7 @@ class FusionCodeBridge:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=working_dir,
+                start_new_session=True,
             )
             self._process = proc
 
@@ -163,6 +190,7 @@ class FusionCodeBridge:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=working_dir,
+                start_new_session=True,
             )
             self._process = proc
 
