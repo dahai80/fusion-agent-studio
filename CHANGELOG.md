@@ -20,9 +20,11 @@ source_of_truth:
 
 English: user-facing changes per version. The full per-issue history lives in branch commits and GitHub Releases; this file records only behavior changes that require documentation follow-up.
 
-## Unreleased
+## 0.19.33 (2027-01-02)
 
-- #1011: Gate maintenance uploads on reviewed trees and CI; verify PyPI before refreshing Homebrew. / 维护版先验证代码和 CI，再发布并核验公式。
+- fix(bridge): #1010 stream cleanup now kills the fusion-code child process group (children spawned with `start_new_session=True`, so `killpg` reaches descendants even after the leader exits) and closes the pipe transports before reaping, so cancelled streams no longer leak `sleep` descendants or block `proc.wait()` on undrained pipes. / 取消流式任务时按进程组杀子进程并先关闭管道传输，杜绝后代进程泄漏与 wait 卡死。
+- fix(research): #1014 researcher retrieval switched to topical gap-mode and derivation is guarded to format-only edits, so generated topics carry into retrieval and derived fields cannot smuggle content changes. / 研究员检索改主题缺口模式，派生仅限格式字段。
+- fix(ci): #1012 maintenance release path verifies the published artifacts (PyPI + Homebrew formula) before the refresh step completes, so a failed upload no longer triggers a formula refresh for a version that never shipped. / 维护版发布先核验上传产物再刷新公式。
 
 ## 0.19.32 (2026-12-30)
 
